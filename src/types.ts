@@ -26,13 +26,21 @@ export interface OnStreetBay {
   capacity: number | null;
   cpz: string | null;
   postcode: string | null;
-  source: "camden-open-data" | "openstreetmap";
+  source: "camden-open-data" | "openstreetmap" | "westminster-zone-rules";
   sourceLabel: string;
   sourceUrl: string;
   lastUpdated: string | null;
   canParkNow: CanParkNow;
   summary: string;
   distanceMeters?: number;
+  cashlessIdentifier?: string | null;
+  validPermits?: string | null;
+  zoneHours?: string | null;
+  /** Bay centreline, WGS84, when the feed publishes it. */
+  path?: { lat: number; lng: number }[];
+  suspended?: boolean;
+  suspensionReason?: string | null;
+  suspensionUntil?: string | null;
 }
 
 export interface OnStreetSourceStatus {

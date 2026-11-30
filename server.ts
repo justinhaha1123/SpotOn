@@ -996,6 +996,9 @@ function buildOnStreetContextLine(bay: {
   sourceLabel?: string;
   cpz?: string | null;
   summary: string;
+  suspended?: boolean;
+  suspensionReason?: string | null;
+  cashlessIdentifier?: string | null;
 }): string {
   const verdict = parkHereVerdict(factsFromBay({
     restrictionType: bay.restrictionType,
@@ -1004,6 +1007,8 @@ function buildOnStreetContextLine(bay: {
     tariff: bay.tariff,
     cpz: bay.cpz ?? null,
     sourceLabel: bay.sourceLabel || bay.source,
+    suspended: bay.suspended,
+    suspensionReason: bay.suspensionReason,
   }));
   const parkNow = [verdict.headline, verdict.until, verdict.nextRestriction, verdict.maxStay ? `max stay ${verdict.maxStay}` : null, verdict.zone ? `CPZ ${verdict.zone}` : null]
     .filter(Boolean)

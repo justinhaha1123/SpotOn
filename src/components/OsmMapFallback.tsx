@@ -118,14 +118,30 @@ export const OsmMapFallback: React.FC<OsmMapFallbackProps> = ({
     if (showOnStreet) {
       for (const bay of onStreetBays) {
         const selected = selectedOnStreetId === bay.id;
+        if (bay.path && bay.path.length >= 2) {
+          const line = L.polyline(
+            bay.path.map((point) => [point.lat, point.lng] as [number, number]),
+            {
+              color: bay.suspended ? "#be123c" : selected ? "#0f766e" : "#5eead4",
+              weight: selected ? 6 : 4,
+              opacity: 0.9,
+            }
+          );
+          line.bindTooltip(`${bay.roadName} — restriction, not free spaces`, { direction: "top" });
+          line.on("click", () => onSelectOnStreet(bay));
+          line.addTo(group);
+        }
         const marker = L.circleMarker([bay.lat, bay.lng], {
           radius: selected ? 7 : 5,
-          color: "#0f766e",
+          color: bay.suspended ? "#9f1239" : "#0f766e",
           weight: selected ? 3 : 1,
-          fillColor: "#99f6e4",
+          fillColor: bay.suspended ? "#fda4af" : "#99f6e4",
           fillOpacity: 0.9,
         });
-        marker.bindTooltip(`${bay.roadName} — restriction, not free spaces`, { direction: "top" });
+        marker.bindTooltip(
+          `${bay.roadName} — ${bay.suspended ? "suspended today, " : ""}restriction, not free spaces`,
+          { direction: "top" }
+        );
         marker.on("click", () => onSelectOnStreet(bay));
         marker.addTo(group);
       }

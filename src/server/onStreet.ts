@@ -1,13 +1,24 @@
 import type { OnStreetBay, OnStreetSourceStatus } from "../types.js";
+import { WESTMINSTER_ZONE_SOURCE, westminsterZoneAt } from "../data/westminsterZones.js";
+import {
+  findCamdenSuspension,
+  mapCamdenSuspension,
+  matchCamdenZoneHours,
+  parseLinePath,
+  type CamdenCpzRow,
+  type CamdenSuspension,
+} from "../utils/camdenBays.js";
 import { selectNearestBays } from "../utils/nearestBays.js";
-import { describeCamdenBay, describeOsmOnStreet } from "../utils/parkingHours.js";
+import { classifyOsmKerbside, describeCamdenBay, describeOsmOnStreet, describeWestminsterZoneBay } from "../utils/parkingHours.js";
 
 const CAMDEN_RESOURCE = "https://opendata.camden.gov.uk/resource/7hiv-3r9k.json";
+const CAMDEN_CPZ_RESOURCE = "https://opendata.camden.gov.uk/resource/vf6e-iymu.json";
+const CAMDEN_SUSPENSIONS_RESOURCE = "https://opendata.camden.gov.uk/resource/av3b-8trg.json";
 const CAMDEN_ABOUT = "https://www.data.gov.uk/dataset/563a5530-a7a2-46aa-925e-41fe09de7ea3/parking-bays";
 const OSM_MAP = "https://api.openstreetmap.org/api/0.6/map";
 
 export const ON_STREET_COVERAGE_NOTE =
-  "No public feed publishes live free on-street bays for every London borough. Camden Council publishes bay rules and capacity (not occupancy) as open data. OpenStreetMap supplies kerb geometry where it has been mapped, often with no hours. Westminster and most other boroughs do not offer an equivalent open occupancy API. A realistic option for live bay counts is a data agreement with each borough, or a commercial kerb product. Counts shown here are marked capacity, never free spaces.";
+  "No public feed publishes live free on-street bays for every London borough. Camden Council publishes bay rules, zone hours and daily suspensions (capacity, not occupancy). OpenStreetMap supplies kerb geometry where it has been mapped. In Westminster zones E, F and G, published zone hours and the 2 March 2026 tariff range are applied to mapped bays; that is not a Westminster bay map and is not a free-space count. Check the sign.";
 
 interface CacheEntry {
   at: number;
@@ -23,6 +34,15 @@ export interface OnStreetPayload {
 const cache = new Map<string, CacheEntry>();
 const OK_TTL_MS = 30 * 60 * 1000;
 const FAIL_TTL_MS = 60 * 1000;
+const FEED_TTL_MS = 10 * 60 * 1000;
+
+interface FeedCache<T> {
+  at: number;
+  value: T;
+}
+
+let cpzCache: FeedCache<CamdenCpzRow[]> | null = null;
+let suspensionCache: FeedCache<CamdenSuspension[]> | null = null;
 
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
   const R = 6371000;
@@ -65,10 +85,42 @@ const CAMDEN_SELECT = [
   "tariff",
   "parking_spaces",
   "controlled_parking_zone",
+  "cashless_identifier",
+  "valid_parking_permits",
+  "epsg_4326_geojson_geometry",
   "latitude",
   "longitude",
   "last_uploaded",
 ].join(",");
+
+const CPZ_SELECT = [
+  "controlled_parking_zone_code",
+  "controlled_parking_zone_name",
+  "sub_zone_name",
+  "control_monday_to_friday",
+  "control_saturday",
+  "control_sunday",
+].join(",");
+
+const SUSPENSION_SELECT = [
+  "space_identifier",
+  "suspension_type",
+  "suspension_reason",
+  "suspension_status",
+  "suspension_start_date",
+  "suspension_end_date",
+  "road_name",
+  "location_point",
+].join(",");
+
+async function fetchJson(url: string): Promise<unknown> {
+  const res = await fetch(url, {
+    headers: { Accept: "application/json", "User-Agent": "SpotOnLondonParking/1.0" },
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
 
 async function fetchCamdenPage(lat: number, lng: number, radiusM: number, offset: number): Promise<Record<string, unknown>[]> {
   const params = new URLSearchParams({
@@ -78,30 +130,60 @@ async function fetchCamdenPage(lat: number, lng: number, radiusM: number, offset
     $limit: "500",
     $offset: String(offset),
   });
-  const res = await fetch(`${CAMDEN_RESOURCE}?${params.toString()}`, {
-    headers: { Accept: "application/json", "User-Agent": "SpotOnLondonParking/1.0" },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
-  const rows = (await res.json()) as Record<string, unknown>[];
+  const rows = (await fetchJson(`${CAMDEN_RESOURCE}?${params.toString()}`)) as Record<string, unknown>[];
   return Array.isArray(rows) ? rows : [];
 }
 
-function mapCamdenRows(rows: Record<string, unknown>[], originLat: number, originLng: number): OnStreetBay[] {
+async function loadCamdenZoneHours(): Promise<CamdenCpzRow[]> {
+  if (cpzCache && Date.now() - cpzCache.at < FEED_TTL_MS * 6) return cpzCache.value;
+  const params = new URLSearchParams({ $select: CPZ_SELECT, $limit: "200" });
+  const rows = (await fetchJson(`${CAMDEN_CPZ_RESOURCE}?${params.toString()}`)) as CamdenCpzRow[];
+  const value = Array.isArray(rows) ? rows : [];
+  cpzCache = { at: Date.now(), value };
+  return value;
+}
+
+async function loadCamdenSuspensions(): Promise<CamdenSuspension[]> {
+  if (suspensionCache && Date.now() - suspensionCache.at < FEED_TTL_MS) return suspensionCache.value;
+  const params = new URLSearchParams({
+    $select: SUSPENSION_SELECT,
+    $where: "suspension_status='Suspended' OR suspension_status='Available (future suspension)'",
+    $limit: "5000",
+  });
+  const rows = (await fetchJson(`${CAMDEN_SUSPENSIONS_RESOURCE}?${params.toString()}`)) as Record<string, unknown>[];
+  const value = (Array.isArray(rows) ? rows : []).map(mapCamdenSuspension);
+  suspensionCache = { at: Date.now(), value };
+  return value;
+}
+
+function mapCamdenRows(
+  rows: Record<string, unknown>[],
+  originLat: number,
+  originLng: number,
+  zoneRows: CamdenCpzRow[],
+  suspensions: CamdenSuspension[]
+): OnStreetBay[] {
   const bays: OnStreetBay[] = [];
   for (const row of rows) {
       const bayLat = asNumber(row.latitude);
       const bayLng = asNumber(row.longitude);
       if (bayLat == null || bayLng == null) continue;
+      const id = String(row.unique_identifier || `${bayLat},${bayLng}`);
+      const zone = matchCamdenZoneHours(zoneRows, clean(row.controlled_parking_zone));
+      const suspension = findCamdenSuspension({ id, lat: bayLat, lng: bayLng }, suspensions);
       const described = describeCamdenBay({
         restrictionType: clean(row.restriction_type),
         times: clean(row.times_of_operation),
         maximumStay: clean(row.maximum_stay),
         tariff: clean(row.tariff),
+        cashlessIdentifier: clean(row.cashless_identifier),
+        validPermits: clean(row.valid_parking_permits),
+        zoneHours: zone?.times ?? null,
+        zoneHoursDetail: zone?.detail ?? null,
+        zoneHoursConflict: zone?.conflict ?? false,
+        suspension,
       });
-      const id = String(row.unique_identifier || `${bayLat},${bayLng}`);
+      const path = parseLinePath(row.epsg_4326_geojson_geometry);
       bays.push({
         id: `camden-${id}`,
         roadName: clean(row.road_name) ?? "Camden parking bay",
@@ -109,7 +191,7 @@ function mapCamdenRows(rows: Record<string, unknown>[], originLat: number, origi
         lng: bayLng,
         borough: "Camden",
         restrictionType: clean(row.restriction_type),
-        timesOfOperation: clean(row.times_of_operation),
+        timesOfOperation: clean(row.times_of_operation) ?? zone?.times ?? null,
         maximumStay: clean(row.maximum_stay),
         tariff: clean(row.tariff),
         capacity: asNumber(row.parking_spaces),
@@ -122,6 +204,13 @@ function mapCamdenRows(rows: Record<string, unknown>[], originLat: number, origi
         canParkNow: described.canParkNow,
         summary: described.summary,
         distanceMeters: Math.round(haversineMeters(originLat, originLng, bayLat, bayLng)),
+        cashlessIdentifier: clean(row.cashless_identifier),
+        validPermits: clean(row.valid_parking_permits),
+        zoneHours: zone?.times ?? null,
+        path: path ?? undefined,
+        suspended: Boolean(suspension),
+        suspensionReason: suspension ? [suspension.type, suspension.reason].filter(Boolean).join(" — ") || null : null,
+        suspensionUntil: suspension?.until ?? null,
       });
     }
   return bays;
@@ -132,6 +221,10 @@ async function fetchCamden(lat: number, lng: number, radiusM: number): Promise<{
   const radii = [400, 800, 1200].filter((radius) => radius <= maxRadius);
   if (!radii.includes(maxRadius)) radii.push(maxRadius);
   try {
+    const [zoneRows, suspensions] = await Promise.all([
+      loadCamdenZoneHours().catch(() => [] as CamdenCpzRow[]),
+      loadCamdenSuspensions().catch(() => [] as CamdenSuspension[]),
+    ]);
     let mapped: OnStreetBay[] = [];
     let usedRadius = radii[0];
     for (const radius of radii) {
@@ -142,10 +235,11 @@ async function fetchCamden(lat: number, lng: number, radiusM: number): Promise<{
         rows.push(...page);
         if (page.length < 500) break;
       }
-      mapped = mapCamdenRows(rows, lat, lng);
+      mapped = mapCamdenRows(rows, lat, lng, zoneRows, suspensions);
       if (mapped.length >= 12) break;
     }
     const nearest = selectNearestBays(mapped, 40);
+    const suspendedCount = nearest.filter((bay) => bay.suspended).length;
     return {
       bays: nearest,
       status: {
@@ -153,7 +247,7 @@ async function fetchCamden(lat: number, lng: number, radiusM: number): Promise<{
         status: "ok",
         count: nearest.length,
         detail: nearest.length
-          ? `Nearest Camden bay rules within ${usedRadius} m, ordered by distance. Occupancy is not in this feed.`
+          ? `Nearest Camden bay rules within ${usedRadius} m, ordered by distance.${suspendedCount ? ` ${suspendedCount} suspended today and flagged, never shown as pay to park.` : ""} Occupancy is not in this feed.`
           : "No Camden bays in this radius. Camden’s dataset does not cover other boroughs.",
       },
     };
@@ -204,6 +298,7 @@ function parseOsmOnStreet(xml: string, originLat: number, originLng: number): On
 
     let lat: number | null = null;
     let lng: number | null = null;
+    const path: { lat: number; lng: number }[] = [];
     const latMatch = attrs.match(/\blat="([\d.-]+)"/);
     const lngMatch = attrs.match(/\blon="([\d.-]+)"/);
     if (latMatch && lngMatch) {
@@ -217,6 +312,7 @@ function parseOsmOnStreet(xml: string, originLat: number, originLng: number): On
       for (const ref of nds) {
         const point = nodes.get(ref);
         if (!point) continue;
+        path.push(point);
         sumLat += point.lat;
         sumLng += point.lng;
         count += 1;
@@ -228,28 +324,34 @@ function parseOsmOnStreet(xml: string, originLat: number, originLng: number): On
     }
     if (lat == null || lng == null || !Number.isFinite(lat) || !Number.isFinite(lng)) continue;
 
-    const described = describeOsmOnStreet(tags);
+    const zoneId = westminsterZoneAt({ lat, lng });
+    const osmDescribed = describeOsmOnStreet(tags);
+    const westminster = zoneId
+      ? describeWestminsterZoneBay({ zoneId, kind: classifyOsmKerbside(tags), osmSummary: osmDescribed.summary })
+      : null;
+    const described = westminster ?? osmDescribed;
     const capacity = asNumber(tags.capacity);
     bays.push({
       id: `osm-${kind}-${osmId}`,
       roadName: tags.name || tags["addr:street"] || "On-street parking",
       lat,
       lng,
-      borough: "Mapped in OpenStreetMap",
+      borough: zoneId ? "Westminster" : "Mapped in OpenStreetMap",
       restrictionType: described.restrictionType,
       timesOfOperation: described.times,
       maximumStay: described.maximumStay,
       tariff: described.tariff,
       capacity,
-      cpz: null,
+      cpz: zoneId,
       postcode: tags["addr:postcode"] || null,
-      source: "openstreetmap",
-      sourceLabel: "OpenStreetMap",
-      sourceUrl: `https://www.openstreetmap.org/${kind}/${osmId}`,
+      source: zoneId ? "westminster-zone-rules" : "openstreetmap",
+      sourceLabel: zoneId ? WESTMINSTER_ZONE_SOURCE.label : "OpenStreetMap",
+      sourceUrl: zoneId ? WESTMINSTER_ZONE_SOURCE.url : `https://www.openstreetmap.org/${kind}/${osmId}`,
       lastUpdated: null,
       canParkNow: described.canParkNow,
       summary: described.summary,
       distanceMeters: Math.round(haversineMeters(originLat, originLng, lat, lng)),
+      path: path.length >= 2 ? path : undefined,
     });
   }
 
@@ -282,6 +384,7 @@ async function fetchOsm(lat: number, lng: number, radiusM: number): Promise<{ ba
     }
     const xml = await res.text();
     const bays = parseOsmOnStreet(xml, lat, lng);
+    const westminsterCount = bays.filter((bay) => bay.source === "westminster-zone-rules").length;
     return {
       bays,
       status: {
@@ -289,7 +392,7 @@ async function fetchOsm(lat: number, lng: number, radiusM: number): Promise<{ ba
         status: "ok",
         count: bays.length,
         detail: bays.length
-          ? "On-street geometry from OpenStreetMap. Hours are shown only when a mapper tagged them."
+          ? `On-street geometry from OpenStreetMap.${westminsterCount ? ` ${westminsterCount} in Westminster zones E, F or G use official zone hours and the 2 March 2026 tariff range, not a bay map.` : " Hours are shown only when a mapper tagged them."}`
           : "No on-street parking was tagged in OpenStreetMap for this small area.",
       },
     };

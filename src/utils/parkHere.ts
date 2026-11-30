@@ -9,6 +9,8 @@ export interface ParkHereFacts {
   tariff?: string | null;
   zone?: string | null;
   sourceLabel?: string | null;
+  suspended?: boolean;
+  suspensionReason?: string | null;
 }
 
 export interface ParkHereVerdict {
@@ -298,6 +300,14 @@ function minutesUntil(now: Date, target: Date): number {
 /** A rules verdict for one kerb, bay, or street. Missing or unreadable rules stay "Not sure". */
 export function parkHereVerdict(facts: ParkHereFacts, now = new Date()): ParkHereVerdict {
   const stay = stayParts(clean(facts.maximumStay));
+  if (facts.suspended) {
+    return blank(facts, stay, {
+      state: "not_now",
+      headline: "Not right now",
+      until: facts.suspensionReason ? `Suspended: ${facts.suspensionReason}` : "Suspended today",
+      nextRestriction: "This bay is suspended. Check the sign and any suspension markers.",
+    });
+  }
   const parsed = parseTimes(facts.times);
   const rule = ruleKind(clean(facts.restrictionType) ?? null, clean(facts.tariff));
   const stamp = stampFromDate(now);
@@ -375,6 +385,8 @@ export function factsFromBay(bay: {
   tariff: string | null;
   cpz: string | null;
   sourceLabel: string;
+  suspended?: boolean;
+  suspensionReason?: string | null;
 }): ParkHereFacts {
   return {
     restrictionType: bay.restrictionType,
@@ -383,5 +395,7 @@ export function factsFromBay(bay: {
     tariff: bay.tariff,
     zone: bay.cpz,
     sourceLabel: bay.sourceLabel,
+    suspended: Boolean(bay.suspended),
+    suspensionReason: bay.suspensionReason ?? null,
   };
 }

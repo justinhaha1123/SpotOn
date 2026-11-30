@@ -23,7 +23,9 @@ interface OnStreetBayCardProps {
 }
 
 export const OnStreetBayCard: React.FC<OnStreetBayCardProps> = ({ bay, selected, onSelect, report, onReportsChanged }) => {
-  const status = STATUS_LABEL[bay.canParkNow] ?? STATUS_LABEL.unknown;
+  const status = bay.suspended
+    ? { text: "Suspended today", className: "bg-rose-100 text-rose-900 border-rose-300" }
+    : (STATUS_LABEL[bay.canParkNow] ?? STATUS_LABEL.unknown);
   const mapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${bay.lat},${bay.lng}&travelmode=driving`;
 
   return (
@@ -51,7 +53,23 @@ export const OnStreetBayCard: React.FC<OnStreetBayCardProps> = ({ bay, selected,
             {status.text}
           </span>
         </div>
+        {bay.suspended && (
+          <p className="text-xs font-semibold text-rose-800 mt-2 leading-snug">
+            Suspended today{bay.suspensionUntil ? ` until ${bay.suspensionUntil}` : ""}
+            {bay.suspensionReason ? ` · ${bay.suspensionReason}` : ""}. Do not park here.
+          </p>
+        )}
         <p className="text-xs text-slate-700 mt-2 leading-snug">{bay.summary}</p>
+        {(bay.cashlessIdentifier || bay.validPermits || bay.zoneHours) && (
+          <p className="text-[11px] text-slate-600 mt-1.5 leading-snug">
+            {bay.cashlessIdentifier ? `Cashless (RingGo) ${bay.cashlessIdentifier}` : ""}
+            {bay.cashlessIdentifier && (bay.validPermits || bay.zoneHours) ? " · " : ""}
+            {bay.validPermits ? `Permits: ${bay.validPermits}` : ""}
+            {bay.validPermits && bay.zoneHours ? " · " : ""}
+            {bay.zoneHours && !bay.timesOfOperation ? `Zone hours ${bay.zoneHours}` : ""}
+            {bay.zoneHours && bay.timesOfOperation && bay.zoneHours !== bay.timesOfOperation ? `Zone hours ${bay.zoneHours}` : ""}
+          </p>
+        )}
         <p className="text-[10px] text-slate-500 mt-1.5">
           {bay.capacity != null ? `Marked capacity ${bay.capacity} (not free spaces). ` : "Capacity not published. "}
           {bay.sourceLabel}

@@ -1,4 +1,4 @@
-data/
+/data/
 
 # Service account keys stay off this repo.
 *firebase-adminsdk*.json

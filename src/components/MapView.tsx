@@ -535,18 +535,34 @@ const GoogleMapInner: React.FC<GoogleMapInnerProps> = ({
       })}
 
       {attachMarkers && showOnStreet &&
+        onStreetBays.map((bay) =>
+          bay.path && bay.path.length >= 2 ? (
+            <Polyline
+              key={`${bay.id}-path`}
+              path={bay.path}
+              strokeColor={bay.suspended ? "#be123c" : selectedOnStreetId === bay.id ? "#0f766e" : "#5eead4"}
+              strokeWeight={selectedOnStreetId === bay.id ? 6 : 4}
+              strokeOpacity={0.9}
+              zIndex={selectedOnStreetId === bay.id ? 160 : 80}
+            />
+          ) : null
+        )}
+
+      {attachMarkers && showOnStreet &&
         onStreetBays.map((bay) => (
           <AdvancedMarker
             key={bay.id}
             position={{ lat: bay.lat, lng: bay.lng }}
             onClick={() => onSelectOnStreet?.(bay)}
-            title={`${bay.roadName} — restriction, not a free-space count`}
+            title={`${bay.roadName} — ${bay.suspended ? "suspended today, " : ""}restriction, not a free-space count`}
             zIndex={selectedOnStreetId === bay.id ? 500 : 120}
           >
             <div
-              className={`w-3 h-3 rounded-full border-2 border-teal-800 bg-teal-200 shadow ${
-                selectedOnStreetId === bay.id ? "scale-125 ring-2 ring-teal-500" : ""
-              }`}
+              className={`w-3 h-3 rounded-full border-2 shadow ${
+                bay.suspended
+                  ? "border-rose-800 bg-rose-300"
+                  : "border-teal-800 bg-teal-200"
+              } ${selectedOnStreetId === bay.id ? "scale-125 ring-2 ring-teal-500" : ""}`}
             />
           </AdvancedMarker>
         ))}
