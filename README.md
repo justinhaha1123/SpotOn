@@ -8,7 +8,7 @@ Driver reports are taps from people using the app. They are labelled as driver r
 
 On a Camden bay, or an OpenStreetMap kerb with a readable restriction, “Can I park here now?” returns one of three verdicts: “Yes, you can park here now”, “Not right now”, or “Not sure (no verified data)”. The clock is Europe/London. A bank holiday changes the result only when the restriction text mentions bank holidays, using England and Wales holiday dates. Missing or unreadable hours stay “Not sure”. The card names the source and says to check the signs.
 
-Camden Council open data supplies hours, max stay, tariff, and CPZ for Camden bays. OpenStreetMap supplies mapped kerbs elsewhere, often with no hours. Westminster and other boroughs do not have an open restriction feed in this app.
+Camden Council open data supplies hours, max stay, tariff, CPZ, cashless (RingGo) codes, valid permits, and bay geometry for Camden bays. Zone hours come from the council's CPZ dataset. Bays suspended today are flagged and are never shown as “Pay to park now”. OpenStreetMap supplies mapped kerbs elsewhere, often with no hours. In Westminster zones E, F and G, official zone hours and the 2 March 2026 tariff range are applied to those mapped kerbs. That is not a Westminster bay map, and it is not a free-space count. Check the sign.
 
 ## Parking timer
 
