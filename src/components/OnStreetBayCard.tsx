@@ -31,7 +31,7 @@ export const OnStreetBayCard: React.FC<OnStreetBayCardProps> = ({ bay, selected,
   return (
     <article
       id={`card-onstreet-${bay.id}`}
-      className={`rounded-2xl border p-3 text-left ${
+      className={`min-w-0 overflow-hidden break-words rounded-2xl border p-3 text-left ${
         selected ? "border-teal-500 bg-teal-50/70 ring-2 ring-teal-500/20" : "border-slate-200 bg-white"
       }`}
     >
@@ -81,7 +81,7 @@ export const OnStreetBayCard: React.FC<OnStreetBayCardProps> = ({ bay, selected,
           href={mapsUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline"
+          className="spoton-tap inline-flex items-center gap-1 text-xs font-semibold text-blue-700 hover:underline"
         >
           <ExternalLink className="w-3 h-3" />
           Directions in Google Maps

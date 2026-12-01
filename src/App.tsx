@@ -1071,7 +1071,7 @@ export default function App() {
           </div>
 
           {/* Header Action Buttons */}
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          <div className="spoton-phone-actions flex min-w-0 max-w-full items-center gap-2 overflow-x-auto sm:flex-wrap sm:gap-3">
             {/* My Vehicle Profile Preset Button */}
             <button
               onClick={() => setIsVehicleModalOpen(true)}
@@ -1136,7 +1136,8 @@ export default function App() {
               className="flex items-center gap-1.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs sm:text-sm px-3.5 py-2 rounded-xl shadow-lg transition transform active:scale-95"
             >
               <Navigation className="w-4 h-4 fill-white" />
-              <span>Nearest Empty Space</span>
+              <span className="sm:hidden">Nearest</span>
+              <span className="hidden sm:inline">Nearest Empty Space</span>
             </button>
 
             {/* AI Parking Copilot */}
@@ -1217,7 +1218,7 @@ export default function App() {
         <div className="md:hidden flex bg-white border-b border-slate-200 p-1.5 shrink-0">
           <button
             onClick={() => setMobileView("map")}
-            className={`flex-1 py-1.5 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 transition ${
+            className={`spoton-tap flex-1 py-2 text-sm font-bold rounded-lg flex items-center justify-center gap-1.5 transition ${
               mobileView === "map"
                 ? "bg-blue-600 text-white shadow-xs"
                 : "text-slate-600 hover:bg-slate-100"
@@ -1228,7 +1229,7 @@ export default function App() {
           </button>
           <button
             onClick={() => setMobileView("list")}
-            className={`flex-1 py-1.5 text-xs font-bold rounded-lg flex items-center justify-center gap-1.5 transition ${
+            className={`spoton-tap flex-1 py-2 text-sm font-bold rounded-lg flex items-center justify-center gap-1.5 transition ${
               mobileView === "list"
                 ? "bg-blue-600 text-white shadow-xs"
                 : "text-slate-600 hover:bg-slate-100"
@@ -1248,16 +1249,16 @@ export default function App() {
           {/* Search & Location Bar */}
           <div className="p-4 border-b border-slate-100 bg-slate-50/50 space-y-3 shrink-0">
             {/* Quick Geolocation */}
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between gap-2 text-xs">
               <button
                 onClick={handleGetLiveLocation}
                 id="btn-get-live-gps"
-                className="flex items-center gap-1.5 text-blue-600 font-semibold hover:text-blue-800 transition"
+                className="spoton-tap flex items-center gap-1.5 text-blue-600 font-semibold hover:text-blue-800 transition"
               >
                 <Compass className={`w-3.5 h-3.5 ${isLocating ? "animate-spin" : ""}`} />
                 <span>{isLocating ? "Locating..." : "Use Current GPS"}</span>
               </button>
-              <span className="text-[11px] text-slate-500 text-right">
+              <span className="min-w-0 text-right text-[11px] leading-snug text-slate-500">
                 {locationIsGps ? "Using your GPS position" : "Map centre, not your location"}
               </span>
             </div>
@@ -1327,7 +1328,7 @@ export default function App() {
                         setActiveFilter(isSelected ? "all" : item.id);
                       }}
                       aria-pressed={isSelected}
-                      className={`flex items-center justify-between gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold transition border shadow-2xs active:scale-95 text-left ${
+                      className={`spoton-tap flex min-h-11 items-center justify-between gap-1 px-2.5 py-2 rounded-xl text-xs font-semibold transition border shadow-2xs active:scale-95 text-left ${
                         isSelected
                           ? "bg-blue-600 text-white border-blue-600 shadow-xs"
                           : "bg-white hover:bg-slate-50 text-slate-700 border-slate-200 hover:border-slate-300"
@@ -1335,7 +1336,7 @@ export default function App() {
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="text-xs shrink-0">{item.icon}</span>
-                        <span className="truncate">{item.label}</span>
+                        <span className="leading-tight">{item.label}</span>
                       </div>
                       <span
                         className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold shrink-0 ${
@@ -1379,7 +1380,7 @@ export default function App() {
 
             {/* Sort & Count status */}
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
-              <label className="inline-flex items-center gap-1">
+              <label className="inline-flex min-h-11 items-center gap-1">
                 <span>Within</span>
                 <select
                   aria-label="Maximum distance"
@@ -1393,7 +1394,7 @@ export default function App() {
                   <option value="8">8 km</option>
                 </select>
               </label>
-              <label className="inline-flex items-center gap-1">
+              <label className="inline-flex min-h-11 items-center gap-1">
                 <span>Price</span>
                 <select
                   aria-label="Maximum price"
@@ -1406,19 +1407,21 @@ export default function App() {
                   <option value="10">Up to £10/hr equivalent</option>
                 </select>
               </label>
-              <label className="inline-flex items-center gap-1 font-semibold">
+              <label className="inline-flex min-h-11 items-center gap-2 font-semibold">
                 <input
                   type="checkbox"
                   checked={openNowOnly}
                   onChange={(e) => setOpenNowOnly(e.target.checked)}
+                  className="h-4 w-4"
                 />
                 Open now
               </label>
-              <label className="inline-flex items-center gap-1 font-semibold">
+              <label className="inline-flex min-h-11 items-center gap-2 font-semibold">
                 <input
                   type="checkbox"
                   checked={reportsOnly}
                   onChange={(e) => setReportsOnly(e.target.checked)}
+                  className="h-4 w-4"
                 />
                 Has recent driver reports
               </label>
@@ -1427,10 +1430,9 @@ export default function App() {
               Price filter uses the hourly rate, or the daily rate divided by 8 when no hourly rate is published. Unknown prices are hidden. Open now uses published car-park hours on a London clock.
             </p>
 
-            <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
-              <span>
-                Showing <strong className="text-slate-800">{filteredFacilities.length}</strong> car
-                parks
+            <div className="flex items-center justify-between gap-2 text-xs text-slate-500 pt-1">
+              <span className="shrink-0">
+                Showing <strong className="text-slate-800">{filteredFacilities.length}</strong> car parks
               </span>
 
               <div className="flex items-center gap-1.5">
@@ -1497,7 +1499,7 @@ export default function App() {
           )}
 
           {/* List of Parking Facilities */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50/40">
+          <div className="spoton-sheet min-w-0 flex-1 overflow-x-hidden overflow-y-auto p-4 space-y-3 bg-slate-50/40">
             {/* Recent Parking History Section (Last 5 visited with quick navigation buttons) */}
             <details className="bg-white border border-slate-200 rounded-2xl px-3 py-2 text-xs text-slate-600">
               <summary className="font-bold text-slate-800 cursor-pointer">Where these numbers come from</summary>
@@ -1524,10 +1526,15 @@ export default function App() {
                 </label>
               </div>
               {onStreetStatus === "loading" && (
-                <p className="text-xs text-slate-500" role="status">Loading kerb rules from Camden open data and OpenStreetMap…</p>
+                <p className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm text-slate-600" role="status">Loading kerb rules from Camden open data and OpenStreetMap…</p>
               )}
               {onStreetStatus === "error" && (
-                <p className="text-xs text-rose-700" role="status">{onStreetNote}</p>
+                <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-3 text-sm text-rose-800" role="status">{onStreetNote}</p>
+              )}
+              {onStreetStatus === "ready" && onStreetBays.length === 0 && (
+                <p className="rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm text-slate-600" role="status">
+                  No kerb rules came back for this spot. Check the signs. There is still no live free-bay count.
+                </p>
               )}
               {onStreetNote && onStreetStatus === "ready" && (
                 <p className="text-[11px] text-slate-500 leading-snug">{onStreetNote}</p>
@@ -1591,29 +1598,29 @@ export default function App() {
             </div>
 
             {loadError && facilities.length === 0 ? (
-              <div className="p-8 text-center text-slate-600 bg-white rounded-2xl border border-rose-200" role="alert">
+              <div className="p-6 text-center text-slate-600 bg-white rounded-2xl border border-rose-200" role="alert">
                 <AlertCircle className="w-8 h-8 text-rose-500 mx-auto mb-2" />
-                <h4 className="font-bold text-slate-800 text-sm">Car parks could not be loaded</h4>
-                <p className="text-xs text-slate-500 mt-1">{loadError}</p>
+                <h4 className="font-bold text-slate-800 text-base">Car parks could not be loaded</h4>
+                <p className="text-sm text-slate-600 mt-1">{loadError}</p>
                 <button
                   type="button"
                   onClick={() => fetchFacilities(true)}
-                  className="mt-3 text-xs text-blue-700 font-bold hover:underline"
+                  className="spoton-tap mt-3 inline-flex min-h-11 items-center justify-center rounded-xl bg-blue-600 px-4 text-sm font-bold text-white"
                 >
                   Try again
                 </button>
               </div>
             ) : isLoading ? (
-              <div className="p-8 text-center text-slate-400 space-y-2">
+              <div className="p-6 text-center text-slate-500 space-y-2 rounded-2xl border border-slate-200 bg-white" role="status">
                 <RefreshCw className="w-6 h-6 animate-spin mx-auto text-blue-600" />
-                <p className="text-xs font-medium">Connecting to live London parking feeds...</p>
+                <p className="text-sm font-medium">Loading London car parks…</p>
               </div>
             ) : filteredFacilities.length === 0 ? (
-              <div className="p-8 text-center text-slate-500 bg-white rounded-2xl border border-slate-200">
+              <div className="p-6 text-center text-slate-600 bg-white rounded-2xl border border-slate-200" role="status">
                 <AlertCircle className="w-8 h-8 text-amber-500 mx-auto mb-2" />
-                <h4 className="font-bold text-slate-800 text-sm">No car parks match criteria</h4>
-                <p className="text-xs text-slate-400 mt-1">
-                  Try clearing your search query or relaxing your filter constraints.
+                <h4 className="font-bold text-slate-800 text-base">No car parks match</h4>
+                <p className="text-sm text-slate-500 mt-1">
+                  Nothing in this list matches the search or filters.
                 </p>
                 <button
                   onClick={() => {
@@ -1623,7 +1630,7 @@ export default function App() {
                     setMaxHourly(null);
                     setOpenNowOnly(false);
                   }}
-                  className="mt-3 text-xs text-blue-600 font-bold hover:underline"
+                  className="spoton-tap mt-3 inline-flex min-h-11 items-center justify-center rounded-xl border border-slate-300 px-4 text-sm font-bold text-blue-700"
                 >
                   Reset all filters
                 </button>
@@ -1804,7 +1811,7 @@ export default function App() {
 
       {/* Community Action Toast Notification */}
       {communityToast && (
-        <div className="fixed bottom-5 right-5 z-50 max-w-sm bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-emerald-500/50 flex items-start gap-3 animate-in fade-in slide-in-from-bottom-4">
+        <div className="fixed bottom-4 left-4 right-4 z-50 bg-slate-900 text-white px-4 py-3 rounded-2xl shadow-2xl border border-emerald-500/50 flex items-start gap-3 sm:left-auto sm:right-5 sm:max-w-sm">
           <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
           <div className="flex-1 text-xs">
             <span className="font-bold block text-emerald-300 mb-0.5">Contributor Update</span>
@@ -1821,7 +1828,7 @@ export default function App() {
 
       {/* Turn-by-Turn Route Error Toast Card */}
       {routeError && (
-        <div className="fixed top-20 right-5 z-50 max-w-sm bg-slate-900 text-white px-4 py-3.5 rounded-2xl shadow-2xl border border-rose-500/50 flex flex-col gap-2.5 animate-in fade-in slide-in-from-top-4">
+        <div className="fixed top-20 left-4 right-4 z-50 bg-slate-900 text-white px-4 py-3.5 rounded-2xl shadow-2xl border border-rose-500/50 flex flex-col gap-2.5 sm:left-auto sm:right-5 sm:max-w-sm">
           <div className="flex items-start gap-2.5">
             <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
             <div className="flex-1 text-xs">

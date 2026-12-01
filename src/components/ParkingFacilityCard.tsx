@@ -192,7 +192,7 @@ export const ParkingFacilityCard: React.FC<ParkingFacilityCardProps> = ({
     <div
       onClick={onSelect}
       id={`card-facility-${facility.id}`}
-      className={`group relative p-4 rounded-2xl border transition-all cursor-pointer ${
+      className={`group relative min-w-0 overflow-hidden break-words p-4 rounded-2xl border transition-all cursor-pointer ${
         isSelected
           ? "bg-blue-50/70 border-blue-500 shadow-md ring-2 ring-blue-500/20"
           : "bg-white hover:bg-slate-50 border-slate-200/90 shadow-xs hover:border-slate-300"
@@ -425,7 +425,7 @@ export const ParkingFacilityCard: React.FC<ParkingFacilityCardProps> = ({
             onNavigate();
           }}
           id={`btn-nav-${facility.id}`}
-          className="flex-1 flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-bold text-xs py-2 px-3 rounded-xl shadow-xs transition"
+          className="spoton-tap flex-1 flex items-center justify-center gap-1.5 bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-bold text-xs py-2 px-3 rounded-xl shadow-xs transition"
         >
           <Navigation className="w-3.5 h-3.5" />
           <span>Navigate to Spaces</span>
