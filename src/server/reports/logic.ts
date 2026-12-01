@@ -18,6 +18,9 @@ export interface StoredReport {
   deviceHash: string;
 }
 
+/** Plain-language confidence from the active driver reports for one place. */
+export type ReportConfidence = "Low" | "Medium" | "High";
+
 export interface DriverReportSummary {
   facilityId: string;
   status: ReportStatus;
@@ -27,6 +30,7 @@ export interface DriverReportSummary {
   ageMinutes: number;
   faded: boolean;
   conflicting: boolean;
+  confidence: ReportConfidence;
   text: string;
 }
 
@@ -47,6 +51,25 @@ export interface ReportStore {
 const FADE_MINUTES = 60;
 const IGNORE_MINUTES = 120;
 const MAJORITY_MINUTES = 30;
+
+/**
+ * Confidence from reports that are still active (younger than 2 hours).
+ * One report is Low. Two agreeing within 30 minutes is Medium. Three or more
+ * agreeing within 30 minutes is High. Mixed statuses among active reports stay Low.
+ */
+export function reportConfidence(reports: StoredReport[], now = new Date()): ReportConfidence {
+  const facilityId = reports[0]?.facilityId;
+  const active = reports.filter((report) => {
+    if (facilityId && report.facilityId !== facilityId) return false;
+    return reportWeight(reportAgeMinutes(report.createdAt, now)) > 0;
+  });
+  if (active.length === 0) return "Low";
+  if (new Set(active.map((report) => report.status)).size !== 1) return "Low";
+  const agreeingRecently = active.filter((report) => reportAgeMinutes(report.createdAt, now) <= MAJORITY_MINUTES);
+  if (agreeingRecently.length >= 3) return "High";
+  if (agreeingRecently.length >= 2) return "Medium";
+  return "Low";
+}
 
 export function reportAgeMinutes(createdAt: string, now: Date): number {
   const time = new Date(createdAt).getTime();
@@ -95,6 +118,7 @@ export function aggregateFacilityReports(reports: StoredReport[], now = new Date
   const ageLabel = fresh ? formatRelativeTime(latest.report.createdAt, now.getTime()) : `${ageMinutes} min ago`;
   const reportCount = scored.length;
   const label = REPORT_LABELS[status];
+  const confidence = reportConfidence(scored.map((item) => item.report), now);
   return {
     facilityId,
     status,
@@ -104,7 +128,8 @@ export function aggregateFacilityReports(reports: StoredReport[], now = new Date
     ageMinutes,
     faded,
     conflicting: new Set(pool.map((item) => item.report.status)).size > 1,
-    text: `Drivers reported: ${label} · ${ageLabel} · ${reportCount} ${reportCount === 1 ? "report" : "reports"}`,
+    confidence,
+    text: `Drivers reported: ${label} · ${confidence} confidence · ${ageLabel} · ${reportCount} ${reportCount === 1 ? "report" : "reports"}`,
   };
 }
 

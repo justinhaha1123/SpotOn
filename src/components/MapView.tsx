@@ -33,6 +33,7 @@ import { IveParkedButton } from "./ParkingTimer";
 import { carParkStayMinutes, factsFromBay, parkHereVerdict } from "../utils/parkHere";
 import { googleMapPadding } from "../utils/infoWindowFit";
 import type { DriverReportSummary } from "../server/reports/logic";
+import { carParkSpaceLabel } from "../server/occupancy";
 
 let googleMapsAuthFailed = false;
 
@@ -407,6 +408,7 @@ const GoogleMapInner: React.FC<GoogleMapInnerProps> = ({
   }, [facilities]);
 
   const selectedSpeed = selectedFacility ? getEvChargingSpeed(selectedFacility) : null;
+  const selectedSpaces = selectedFacility ? carParkSpaceLabel(selectedFacility) : null;
 
   return (
     <>
@@ -470,6 +472,7 @@ const GoogleMapInner: React.FC<GoogleMapInnerProps> = ({
         const isSelected = selectedFacility?.id === fac.id;
         const { bg, icon } = getBadgeStyle(fac);
         const evSpeed = getEvChargingSpeed(fac);
+        const spaces = carParkSpaceLabel(fac);
 
         return (
           <AdvancedMarker
@@ -510,18 +513,20 @@ const GoogleMapInner: React.FC<GoogleMapInnerProps> = ({
                   className="w-2 h-2 rounded-full shrink-0"
                   style={{
                     backgroundColor:
-                      fac.confidence === "live" && fac.availableSpaces != null
-                        ? fac.availableSpaces <= 0
+                      spaces.kind === "count"
+                        ? spaces.spaces <= 0
                           ? "#e11d48"
-                          : fac.availableSpaces <= 10
+                          : spaces.spaces <= 10
                             ? "#d97706"
                             : "#059669"
                         : "#94a3b8",
                   }}
                   title={
-                    fac.confidence === "live" && fac.availableSpaces != null
-                      ? `${fac.availableSpaces} free`
-                      : "No live space count"
+                    spaces.kind === "unavailable"
+                      ? spaces.text
+                      : spaces.kind === "count"
+                        ? `${spaces.spaces} free`
+                        : "No live space count"
                   }
                 />
                 {fac.hasFastCharger && (
@@ -646,22 +651,26 @@ const GoogleMapInner: React.FC<GoogleMapInnerProps> = ({
             <div className="grid grid-cols-2 gap-2 my-2 p-2 bg-slate-50 rounded-lg border border-slate-100">
               <div>
                 <span className="text-[10px] text-slate-400 block">Available</span>
-                {selectedFacility.availableSpaces == null ? (
-                  <span className="text-sm font-semibold text-slate-500">
-                    No live data
+                {selectedSpaces?.kind === "unavailable" ? (
+                  <span className="text-sm font-semibold text-slate-600">
+                    {selectedSpaces.text}
                   </span>
-                ) : selectedFacility.availableSpaces > 0 ? (
+                ) : selectedSpaces?.kind === "count" && selectedSpaces.spaces > 0 ? (
                   <span className="text-base font-extrabold text-emerald-600">
-                    {selectedFacility.availableSpaces} spaces free
+                    {selectedSpaces.spaces} spaces free
                     {selectedFacility.totalSpaces != null && (
                       <span className="text-xs font-normal text-slate-400 block">
                         of {selectedFacility.totalSpaces} total
                       </span>
                     )}
                   </span>
-                ) : (
+                ) : selectedSpaces?.kind === "count" ? (
                   <span className="text-base font-extrabold text-rose-600">
                     Full
+                  </span>
+                ) : (
+                  <span className="text-sm font-semibold text-slate-500">
+                    No live data
                   </span>
                 )}
               </div>

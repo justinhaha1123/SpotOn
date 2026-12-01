@@ -130,6 +130,8 @@ export interface ParkingFacility {
   paymentMethods?: string | null;
   staffed?: boolean | null;
   confidence?: "live" | "static" | "unverified";
+  /** TfL occupancy has never succeeded, or the last success is older than 5 minutes. */
+  liveOccupancyUnavailable?: boolean;
   lastUpdated?: string | null;
   jamCam?: {
     id: string;

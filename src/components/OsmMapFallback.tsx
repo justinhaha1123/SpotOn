@@ -3,6 +3,7 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { OnStreetBay, ParkingFacility } from "../types";
 import type { DriverReportSummary } from "../server/reports/logic";
+import { carParkSpaceLabel } from "../server/occupancy";
 
 interface OsmMapFallbackProps {
   facilities: ParkingFacility[];
@@ -20,9 +21,10 @@ interface OsmMapFallbackProps {
 }
 
 function availabilityDot(facility: ParkingFacility): string {
-  if (facility.confidence === "live" && facility.availableSpaces != null) {
-    if (facility.availableSpaces <= 0) return "#e11d48";
-    if (facility.availableSpaces <= 10) return "#d97706";
+  const spaces = carParkSpaceLabel(facility);
+  if (spaces.kind === "count") {
+    if (spaces.spaces <= 0) return "#e11d48";
+    if (spaces.spaces <= 10) return "#d97706";
     return "#059669";
   }
   return "#94a3b8";
@@ -106,10 +108,13 @@ export const OsmMapFallback: React.FC<OsmMapFallbackProps> = ({
           : availabilityDot(facility),
         fillOpacity: report?.faded ? 0.45 : 0.95,
       });
+      const spacesLabel = carParkSpaceLabel(facility);
       const spaces =
-        facility.confidence === "live" && facility.availableSpaces != null
-          ? `${facility.availableSpaces} free (TfL live)`
-          : "No live space count";
+        spacesLabel.kind === "unavailable"
+          ? spacesLabel.text
+          : spacesLabel.kind === "count"
+            ? `${spacesLabel.spaces} free (TfL live)`
+            : "No live space count";
       marker.bindTooltip(`${facility.name} — ${report ? report.text : spaces}`, { direction: "top" });
       marker.on("click", () => onSelectFacility(facility));
       marker.addTo(group);
