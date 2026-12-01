@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { VisitedParkingHistory, ParkingFacility } from "../types";
 import { formatGbp } from "../utils";
+import { carParkSpaceLabel } from "../server/occupancy";
 import {
   History,
   Navigation,
@@ -150,6 +151,7 @@ export const RecentParkingHistory: React.FC<RecentParkingHistoryProps> = ({
                 const targetFacility = resolveFacility(item);
                 const isSelected = selectedFacility?.id === item.id;
                 const live = facilities.find((f) => f.id === item.id);
+                const spaces = live ? carParkSpaceLabel(live) : null;
 
                 return (
                   <div
@@ -190,28 +192,30 @@ export const RecentParkingHistory: React.FC<RecentParkingHistoryProps> = ({
 
                           <span className="text-slate-300">•</span>
 
-                          {live ? (
-                            live.availableSpaces != null ? (
-                              <span
-                                className={`font-semibold ${
-                                  live.availableSpaces > 5
-                                    ? "text-emerald-700"
-                                    : live.availableSpaces > 0
-                                    ? "text-amber-700"
-                                    : "text-rose-700"
-                                }`}
-                              >
-                                {live.availableSpaces > 5
-                                  ? `🟢 ${live.availableSpaces} spaces open`
-                                  : live.availableSpaces > 0
-                                  ? `🟠 Only ${live.availableSpaces} left`
-                                  : "🔴 Full"}
-                              </span>
-                            ) : (
-                              <span className="text-slate-500 font-medium">
-                                Availability unknown
-                              </span>
-                            )
+                          {spaces?.kind === "unavailable" ? (
+                            <span className="text-slate-600 font-semibold">
+                              {spaces.text}
+                            </span>
+                          ) : spaces?.kind === "count" ? (
+                            <span
+                              className={`font-semibold ${
+                                spaces.spaces > 5
+                                  ? "text-emerald-700"
+                                  : spaces.spaces > 0
+                                  ? "text-amber-700"
+                                  : "text-rose-700"
+                              }`}
+                            >
+                              {spaces.spaces > 5
+                                ? `🟢 ${spaces.spaces} spaces open`
+                                : spaces.spaces > 0
+                                ? `🟠 Only ${spaces.spaces} left`
+                                : "🔴 Full"}
+                            </span>
+                          ) : live ? (
+                            <span className="text-slate-500 font-medium">
+                              Availability unknown
+                            </span>
                           ) : (
                             <span className="text-amber-700 font-medium bg-amber-50 px-1.5 py-0.2 rounded border border-amber-200">
                               Historical data unavailable

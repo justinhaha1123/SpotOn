@@ -7,6 +7,7 @@ import { DriverReportBar } from "./DriverReportBar";
 import { IveParkedButton } from "./ParkingTimer";
 import { carParkStayMinutes } from "../utils/parkHere";
 import type { DriverReportSummary } from "../server/reports/logic";
+import { carParkSpaceLabel } from "../server/occupancy";
 import {
   Navigation,
   Camera,
@@ -70,9 +71,11 @@ export const ParkingFacilityCard: React.FC<ParkingFacilityCardProps> = ({
   report,
   onReportsChanged,
 }) => {
-  const hasAvailability = facility.availableSpaces != null;
-  const isAmple = hasAvailability && facility.availableSpaces! >= 5;
-  const isLow = hasAvailability && facility.availableSpaces! <= 1;
+  const spaceLabel = carParkSpaceLabel(facility);
+  const availableSpaces = spaceLabel.kind === "count" ? spaceLabel.spaces : null;
+  const hasAvailability = availableSpaces != null;
+  const isAmple = hasAvailability && availableSpaces >= 5;
+  const isLow = hasAvailability && availableSpaces <= 1;
 
   // Vehicle Height Clearance Check
   const heightSafety = checkHeightSafety(
@@ -153,9 +156,12 @@ export const ParkingFacilityCard: React.FC<ParkingFacilityCardProps> = ({
   const handleShare = async (e: React.MouseEvent) => {
     e.stopPropagation();
     const mapsLink = `https://www.google.com/maps/search/?api=1&query=${facility.lat},${facility.lng}`;
-    const availText = hasAvailability
-      ? `${facility.availableSpaces} of ${facility.totalSpaces != null ? facility.totalSpaces : "Capacity unknown"} spaces free`
-      : "Availability unknown";
+    const availText =
+      spaceLabel.kind === "unavailable"
+        ? spaceLabel.text
+        : spaceLabel.kind === "count"
+          ? `${spaceLabel.spaces} of ${facility.totalSpaces != null ? facility.totalSpaces : "Capacity unknown"} spaces free`
+          : "Availability unknown";
     const hourlyFormatted = formatGbp(facility.hourlyRate);
     const dailyFormatted = formatGbp(facility.dailyRate);
     const tariffText = hourlyFormatted
@@ -227,16 +233,18 @@ export const ParkingFacilityCard: React.FC<ParkingFacilityCardProps> = ({
           <span
             className={`w-2 h-2 rounded-full ${
               hasAvailability
-                ? facility.availableSpaces! > 0
+                ? availableSpaces > 0
                   ? "bg-emerald-500 animate-pulse"
                   : "bg-rose-500"
                 : "bg-slate-400"
             }`}
           ></span>
           <span>
-            {hasAvailability
-              ? `${facility.availableSpaces} ${facility.availableSpaces === 1 ? "Space" : "Spaces"} Free`
-              : "Availability unknown"}
+            {spaceLabel.kind === "unavailable"
+              ? spaceLabel.text
+              : hasAvailability
+                ? `${availableSpaces} ${availableSpaces === 1 ? "Space" : "Spaces"} Free`
+                : "Availability unknown"}
           </span>
         </div>
       </div>
@@ -402,7 +410,7 @@ export const ParkingFacilityCard: React.FC<ParkingFacilityCardProps> = ({
         suggestedMinutes={carParkStayMinutes(facility.openHours)}
       />
       <DriverReportBar facilityId={facility.id} summary={report} onChanged={onReportsChanged} />
-      {facility.confidence === "static" && facility.source === "tfl" && (
+      {facility.confidence === "static" && facility.source === "tfl" && !facility.liveOccupancyUnavailable && (
         <p className="mt-1 text-[11px] font-semibold text-slate-500">TfL catalogue. Space count is not live.</p>
       )}
       {facility.confidence === "live" && (

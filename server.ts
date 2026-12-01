@@ -20,6 +20,7 @@ import { humaniseManeuver, mapManeuverIcon } from "./src/utils/maneuver.js";
 import { classifySecretCandidates, geminiKeyMessage, isUsableSecret, mapsKeyBanner } from "./src/utils/secrets.js";
 import { checkedOnLabel } from "./src/utils/catalogueNotes.js";
 import { factsFromBay, parkHereVerdict } from "./src/utils/parkHere.js";
+import { applyCarParkOccupancy, isOccupancyFresh, summarizeTflOccupancyBays } from "./src/server/occupancy.js";
 
 dotenv.config();
 
@@ -81,6 +82,8 @@ export interface ServerCarPark {
   paymentMethods?: string | null;
   staffed?: boolean | null;
   confidence?: "live" | "static" | "unverified";
+  /** True when this TfL car park has no occupancy reading newer than 5 minutes. */
+  liveOccupancyUnavailable?: boolean;
   lastUpdated?: string | null;
   jamCam?: any;
   jamCamDistanceM?: number | null;
@@ -435,31 +438,22 @@ export async function fetchTflOccupancy() {
       return cachedTflOccupancy;
     }
     const data = await res.json();
-    const mapped = (Array.isArray(data) ? data : []).map((item: any) => {
-      const hasBays = Array.isArray(item.bays) && item.bays.length > 0;
-      let freeTotal = 0;
-      let occupiedTotal = 0;
-      let allNumeric = hasBays;
-
-      if (hasBays) {
-        for (const bay of item.bays) {
-          const freeNum = (bay.free !== null && bay.free !== undefined && !isNaN(Number(bay.free))) ? Number(bay.free) : null;
-          const occNum = (bay.occupied !== null && bay.occupied !== undefined && !isNaN(Number(bay.occupied))) ? Number(bay.occupied) : null;
-          if (freeNum === null || occNum === null) {
-            allNumeric = false;
-            break;
-          }
-          freeTotal += freeNum;
-          occupiedTotal += occNum;
-        }
+    if (!Array.isArray(data)) {
+      lastOccupancyError = { status: res.status, at: new Date().toISOString() };
+      if (!occupancyDown) {
+        occupancyDown = true;
+        console.warn("TfL occupancy unavailable (unexpected payload); serving static capacity");
       }
-
-      if (allNumeric) {
+      return cachedTflOccupancy;
+    }
+    const mapped = data.map((item: any) => {
+      const summary = summarizeTflOccupancyBays(item.bays);
+      if (summary.confidence === "live") {
         return {
           id: item.id,
           name: item.name,
-          availableSpaces: freeTotal,
-          occupiedSpaces: occupiedTotal,
+          availableSpaces: summary.availableSpaces,
+          occupiedSpaces: summary.occupiedSpaces,
           lastUpdated: new Date().toISOString(),
           confidence: "live"
         };
@@ -475,9 +469,7 @@ export async function fetchTflOccupancy() {
       };
     });
 
-    if (mapped.length > 0) {
-      cachedTflOccupancy = mapped;
-    }
+    cachedTflOccupancy = mapped;
     lastOccupancySuccessAt = new Date().toISOString();
     lastOccupancyError = null;
     if (occupancyDown) {
@@ -609,15 +601,11 @@ async function getMergedCarParks(userLat?: number, userLng?: number): Promise<an
     const jamCamDistanceM = cam ? Math.round(calculateDistanceKm(cp.lat, cp.lng, cam.lat, cam.lon) * 1000) : null;
     const hasLiveCam = Boolean(cam);
 
-    // Join occupancy by TfL id (strip "tfl-" prefix)
+    // Join occupancy by TfL id (strip "tfl-" prefix).
+    // Numbers older than 5 minutes, or from a feed that has never succeeded, are dropped.
     const tflId = cp.id.startsWith("tfl-") ? cp.id.replace(/^tfl-/, "") : cp.id;
     const occ = occupancyMap.get(tflId);
-
-    const isLive = occ && occ.confidence === "live";
-    const availableSpaces = isLive ? occ.availableSpaces : null;
-    const occupiedSpaces = isLive ? occ.occupiedSpaces : null;
-    const lastUpdated = isLive ? occ.lastUpdated : null;
-    const confidence = isLive ? "live" : "static";
+    const applied = applyCarParkOccupancy(occ ?? null, lastOccupancySuccessAt);
 
     return {
       ...cp,
@@ -628,10 +616,11 @@ async function getMergedCarParks(userLat?: number, userLng?: number): Promise<an
       evChargingSpeedKw: null,
       evChargingSpeedLabel: null,
       hasFastCharger: null,
-      availableSpaces,
-      occupiedSpaces,
-      lastUpdated,
-      confidence,
+      availableSpaces: applied.availableSpaces,
+      occupiedSpaces: applied.occupiedSpaces,
+      lastUpdated: applied.lastUpdated,
+      confidence: applied.confidence,
+      liveOccupancyUnavailable: applied.liveOccupancyUnavailable,
       source: "tfl",
       sourceUrl: "https://tfl.gov.uk/modes/driving/station-car-parks",
       verifiedAt: cp.verifiedAt ?? null,
@@ -673,7 +662,7 @@ app.get(["/api/parking", "/api/carparks"], async (req, res) => {
     registerFacilities(allCarParks.map((park: { id: string; lat: number; lng: number }) => ({ id: park.id, lat: park.lat, lng: park.lng })));
 
     const occupancySource: "tfl-live" | "unavailable" =
-      lastOccupancySuccessAt !== null && !lastOccupancyError && allCarParks.some((cp: any) => cp.confidence === "live")
+      isOccupancyFresh(lastOccupancySuccessAt) && allCarParks.some((cp: any) => cp.confidence === "live")
         ? "tfl-live"
         : "unavailable";
 
