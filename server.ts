@@ -15,6 +15,7 @@ import {
 } from "./src/server/reports/logic.js";
 import { getReportStoreStatus, openReportStore } from "./src/server/reports/openStore.js";
 import { hashDeviceId, newReportId } from "./src/server/reports/store.js";
+import { firstForwardedAddress, IpReportLimiter } from "./src/server/reports/ipLimit.js";
 import { ADVISOR_BUDGET_MS, COOLING_DOWN_MESSAGE, DEADLINE_MESSAGE, HIGH_DEMAND_MESSAGE, askModelsWithinDeadline, basicParkingAnswer, isHighDemandError, isQuotaError } from "./src/utils/advisorRun.js";
 import { humaniseManeuver, mapManeuverIcon } from "./src/utils/maneuver.js";
 import { classifySecretCandidates, geminiKeyMessage, isUsableSecret, mapsKeyBanner } from "./src/utils/secrets.js";
@@ -24,7 +25,9 @@ import { factsFromBay, parkHereVerdict } from "./src/utils/parkHere.js";
 dotenv.config();
 
 const app = express();
+app.set("trust proxy", 1);
 const reportFilePath = path.join(process.cwd(), "data", "reports.json");
+const ipLimits = new IpReportLimiter();
 let reportStore: ReportStore | null = null;
 const REPORT_UNDO_MS = 10_000;
 
@@ -776,6 +779,14 @@ app.post("/api/reports", async (req, res) => {
   const parsed = validateReportRequest(req.body ?? {}, knownFacilityIds());
   if (!parsed.ok) return res.status(400).json({ success: false, error: parsed.error });
   const deviceHash = hashDeviceId(parsed.deviceId);
+  const address = firstForwardedAddress(req.headers["x-forwarded-for"], req.ip);
+  const ipHash = address ? hashDeviceId(`ip:${address}`) : null;
+  if (ipHash) {
+    const ipDecision = ipLimits.check(ipHash, parsed.facilityId);
+    if (!ipDecision.ok) {
+      return res.status(429).json({ success: false, error: ipDecision.error, message: ipDecision.message });
+    }
+  }
   const stored: StoredReport = {
     id: newReportId(),
     facilityId: parsed.facilityId,
@@ -788,6 +799,7 @@ app.post("/api/reports", async (req, res) => {
     if (!committed.ok) {
       return res.status(429).json({ success: false, error: committed.error, message: committed.message });
     }
+    if (ipHash) ipLimits.record(ipHash, parsed.facilityId);
     const recent = await reports().listByFacility(parsed.facilityId, new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString());
     const summary = aggregateFacilityReports(recent);
     return res.json({ success: true, reportId: stored.id, summary, message: "Thanks, report added" });

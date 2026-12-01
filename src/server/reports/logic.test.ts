@@ -81,6 +81,32 @@ test("one device can report a place once every 10 minutes and 20 times an hour",
   assert.equal(capped.error, "hourly_cap");
 });
 
+test("five reports inside a minute are a burst, and forty in a day hit the daily cap", () => {
+  const burstHistory = Array.from({ length: 4 }, (_, index) => ({
+    facilityId: `park-${index}`,
+    deviceHash: "dev",
+    createdAt: new Date(NOW.getTime() - (index + 1) * 10_000).toISOString(),
+  }));
+  const burst = checkReportRateLimit(burstHistory, { facilityId: "park-new", deviceHash: "dev" }, NOW);
+  assert.equal(burst.ok, false);
+  assert.equal(burst.error, "burst");
+
+  const day = Array.from({ length: 40 }, (_, index) => ({
+    facilityId: `park-${index}`,
+    deviceHash: "dev",
+    createdAt: new Date(NOW.getTime() - (index + 1) * 30 * 60_000).toISOString(),
+  }));
+  const capped = checkReportRateLimit(day, { facilityId: "park-new", deviceHash: "dev" }, NOW);
+  assert.equal(capped.ok, false);
+  assert.equal(capped.error, "daily_cap");
+
+  const yesterday = day.map((item) => ({
+    ...item,
+    createdAt: new Date(NOW.getTime() - 25 * 60 * 60_000).toISOString(),
+  }));
+  assert.equal(checkReportRateLimit(yesterday, { facilityId: "park-new", deviceHash: "dev" }, NOW).ok, true);
+});
+
 test("a report under a minute says just now", () => {
   const fresh = aggregateFacilityReports(
     [report({ status: "filling_up", createdAt: "2026-11-10T11:59:20Z" })],
