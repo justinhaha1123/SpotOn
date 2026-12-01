@@ -32,9 +32,36 @@ export interface OnStreetPayload {
 }
 
 const cache = new Map<string, CacheEntry>();
-const OK_TTL_MS = 30 * 60 * 1000;
+const OK_TTL_MS = 10 * 60 * 1000;
 const FAIL_TTL_MS = 60 * 1000;
 const FEED_TTL_MS = 10 * 60 * 1000;
+/** Whole lookup, including a slow Camden or OpenStreetMap response, must finish inside this. */
+export const ON_STREET_BUDGET_MS = 6000;
+
+/** About 100 m. Nearby points such as 51.5197 and 51.51965 share one cache entry. */
+export function onStreetLocationKey(lat: number, lng: number): string {
+  return `${lat.toFixed(3)},${lng.toFixed(3)}`;
+}
+
+export function resetOnStreetCache(): void {
+  cache.clear();
+  cpzCache = null;
+  suspensionCache = null;
+}
+
+export async function withDeadline<T>(work: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 interface FeedCache<T> {
   at: number;
@@ -116,7 +143,7 @@ const SUSPENSION_SELECT = [
 async function fetchJson(url: string): Promise<unknown> {
   const res = await fetch(url, {
     headers: { Accept: "application/json", "User-Agent": "SpotOnLondonParking/1.0" },
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(4000),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
@@ -217,27 +244,19 @@ function mapCamdenRows(
 }
 
 async function fetchCamden(lat: number, lng: number, radiusM: number): Promise<{ bays: OnStreetBay[]; status: OnStreetSourceStatus }> {
-  const maxRadius = Math.min(1200, Math.max(400, radiusM));
-  const radii = [400, 800, 1200].filter((radius) => radius <= maxRadius);
-  if (!radii.includes(maxRadius)) radii.push(maxRadius);
+  const usedRadius = Math.min(800, Math.max(400, radiusM));
   try {
     const [zoneRows, suspensions] = await Promise.all([
       loadCamdenZoneHours().catch(() => [] as CamdenCpzRow[]),
       loadCamdenSuspensions().catch(() => [] as CamdenSuspension[]),
     ]);
-    let mapped: OnStreetBay[] = [];
-    let usedRadius = radii[0];
-    for (const radius of radii) {
-      usedRadius = radius;
-      const rows: Record<string, unknown>[] = [];
-      for (let offset = 0; offset < 2000; offset += 500) {
-        const page = await fetchCamdenPage(lat, lng, radius, offset);
-        rows.push(...page);
-        if (page.length < 500) break;
-      }
-      mapped = mapCamdenRows(rows, lat, lng, zoneRows, suspensions);
-      if (mapped.length >= 12) break;
+    const rows: Record<string, unknown>[] = [];
+    for (let offset = 0; offset < 1000; offset += 500) {
+      const page = await fetchCamdenPage(lat, lng, usedRadius, offset);
+      rows.push(...page);
+      if (page.length < 500) break;
     }
+    const mapped = mapCamdenRows(rows, lat, lng, zoneRows, suspensions);
     const nearest = selectNearestBays(mapped, 40);
     const suspendedCount = nearest.filter((bay) => bay.suspended).length;
     return {
@@ -369,7 +388,7 @@ async function fetchOsm(lat: number, lng: number, radiusM: number): Promise<{ ba
         Accept: "application/xml",
         "User-Agent": "SpotOnLondonParking/1.0 (on-street restriction lookup)",
       },
-      signal: AbortSignal.timeout(18000),
+      signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) {
       return {
@@ -410,8 +429,28 @@ async function fetchOsm(lat: number, lng: number, radiusM: number): Promise<{ ba
   }
 }
 
-export async function fetchOnStreetRestrictions(lat: number, lng: number, radiusM: number): Promise<OnStreetPayload> {
-  const key = `${lat.toFixed(3)},${lng.toFixed(3)},${radiusM}`;
+export interface OnStreetSourceResult {
+  bays: OnStreetBay[];
+  status: OnStreetSourceStatus;
+}
+
+export interface OnStreetFetchers {
+  camden: (lat: number, lng: number, radiusM: number) => Promise<OnStreetSourceResult>;
+  osm: (lat: number, lng: number, radiusM: number) => Promise<OnStreetSourceResult>;
+  budgetMs?: number;
+}
+
+function sourceFallback(id: string, detail: string): OnStreetSourceResult {
+  return { bays: [], status: { id, status: "unavailable", count: 0, detail } };
+}
+
+export async function fetchOnStreetRestrictions(
+  lat: number,
+  lng: number,
+  radiusM: number,
+  fetchers: OnStreetFetchers = { camden: fetchCamden, osm: fetchOsm }
+): Promise<OnStreetPayload> {
+  const key = `${onStreetLocationKey(lat, lng)},${Math.round(radiusM / 100) * 100}`;
   const hit = cache.get(key);
   if (hit) {
     const failed = hit.payload.sources.some((source) => source.status === "unavailable");
@@ -419,47 +458,44 @@ export async function fetchOnStreetRestrictions(lat: number, lng: number, radius
     if (age < (failed ? FAIL_TTL_MS : OK_TTL_MS)) return hit.payload;
   }
 
-  const camdenRadius = Math.min(1200, Math.max(400, radiusM));
+  const budget = fetchers.budgetMs ?? ON_STREET_BUDGET_MS;
+  const camdenRadius = Math.min(800, Math.max(400, radiusM));
   const osmRadius = Math.min(450, radiusM);
-  const camdenPromise = fetchCamden(lat, lng, camdenRadius);
-  const osmPromise = fetchOsm(lat, lng, osmRadius);
-  const camden = await camdenPromise;
-  const quickOsm = await Promise.race([
-    osmPromise.then((value) => ({ kind: "done" as const, value })),
-    new Promise<{ kind: "timeout" }>((resolve) => {
-      setTimeout(() => resolve({ kind: "timeout" }), 3500);
-    }),
+  const camdenWork = fetchers.camden(lat, lng, camdenRadius);
+  const osmWork = fetchers.osm(lat, lng, osmRadius);
+  const camdenFallback = sourceFallback(
+    "camden-open-data",
+    "Camden open data did not return in time. Refresh in a few seconds. This feed is bay rules, not live occupancy."
+  );
+  const osmFallback = sourceFallback(
+    "openstreetmap",
+    "OpenStreetMap did not return in time. Refresh in a few seconds. It is mapped geometry, not live occupancy."
+  );
+  const [camden, osm] = await Promise.all([
+    withDeadline(camdenWork, budget, camdenFallback),
+    withDeadline(osmWork, budget, osmFallback),
   ]);
-  const osm = quickOsm.kind === "done"
-    ? quickOsm.value
-    : {
-        bays: [] as OnStreetBay[],
-        status: {
-          id: "openstreetmap",
-          status: "unavailable" as const,
-          count: 0,
-          detail:
-            "OpenStreetMap’s full-map extract is large in central London and did not return in time. Refresh once in a few seconds. It is mapped geometry, not live occupancy.",
-        },
-      };
 
   const payload: OnStreetPayload = {
     bays: [...camden.bays, ...osm.bays],
     note: ON_STREET_COVERAGE_NOTE,
     sources: [camden.status, osm.status],
   };
-  cache.set(key, { at: Date.now(), payload });
-  if (quickOsm.kind === "timeout") {
-    osmPromise.then((finished) => {
-      cache.set(key, {
-        at: Date.now(),
-        payload: {
-          bays: [...camden.bays, ...finished.bays],
-          note: ON_STREET_COVERAGE_NOTE,
-          sources: [camden.status, finished.status],
-        },
-      });
-    }).catch(() => {});
+  const timedOut = camden === camdenFallback || osm === osmFallback;
+  if (!timedOut) cache.set(key, { at: Date.now(), payload });
+  if (timedOut) {
+    Promise.all([camdenWork, osmWork])
+      .then(([finishedCamden, finishedOsm]) => {
+        cache.set(key, {
+          at: Date.now(),
+          payload: {
+            bays: [...finishedCamden.bays, ...finishedOsm.bays],
+            note: ON_STREET_COVERAGE_NOTE,
+            sources: [finishedCamden.status, finishedOsm.status],
+          },
+        });
+      })
+      .catch(() => {});
   }
   return payload;
 }
