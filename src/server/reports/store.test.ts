@@ -80,6 +80,18 @@ test("file store undo removes the report and keeps the cooldown", async () => {
   });
 });
 
+test("file store keeps a day of rate-limit history and enforces the daily cap", async () => {
+  await withStore(async (store) => {
+    for (let index = 0; index < 40; index += 1) {
+      const saved = await store.commitReport(report(`d-${index}`, (index + 1) * 30, `park-${index}`), NOW);
+      assert.equal(saved.ok, true);
+    }
+    const capped = await store.commitReport(report("d-over", 0, "park-new"), NOW);
+    assert.equal(capped.ok, false);
+    if (!capped.ok) assert.equal(capped.error, "daily_cap");
+  });
+});
+
 test("file store serializes two reports for the same place", async () => {
   await withStore(async (store) => {
     const [first, second] = await Promise.all([

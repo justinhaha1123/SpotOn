@@ -30,9 +30,11 @@ export interface DriverReportSummary {
   text: string;
 }
 
+export type ReportLimitError = "facility_cooldown" | "hourly_cap" | "daily_cap" | "burst";
+
 export type ReportCommitResult =
   | { ok: true; report: StoredReport }
-  | { ok: false; error: "facility_cooldown" | "hourly_cap"; message: string };
+  | { ok: false; error: ReportLimitError; message: string };
 
 export interface ReportStore {
   listSince(sinceIso: string): Promise<StoredReport[]>;
@@ -128,23 +130,30 @@ export function aggregateByFacility(reports: StoredReport[], now = new Date()): 
 
 export interface RateLimitDecision {
   ok: boolean;
-  error?: "facility_cooldown" | "hourly_cap";
+  error?: ReportLimitError;
   message?: string;
 }
+
+const BURST_LIMIT = 4;
+const HOURLY_LIMIT = 20;
+const DAILY_LIMIT = 40;
+const DAY_MINUTES = 24 * 60;
 
 export function checkReportRateLimit(
   history: Pick<StoredReport, "facilityId" | "deviceHash" | "createdAt">[],
   next: { facilityId: string; deviceHash: string },
   now = new Date()
 ): RateLimitDecision {
-  const recent = history.filter((report) => report.deviceHash === next.deviceHash && reportAgeMinutes(report.createdAt, now) <= 60);
-  if (recent.length >= 20) {
+  const mine = history.filter((report) => report.deviceHash === next.deviceHash);
+  const burst = mine.filter((report) => reportAgeMinutes(report.createdAt, now) < 1);
+  if (burst.length >= BURST_LIMIT) {
     return {
       ok: false,
-      error: "hourly_cap",
-      message: "You have sent 20 driver reports in the last hour. Try again later.",
+      error: "burst",
+      message: "Too many reports in a short time. Wait a minute and try again.",
     };
   }
+  const recent = mine.filter((report) => reportAgeMinutes(report.createdAt, now) <= 60);
   const samePlace = recent
     .filter((report) => report.facilityId === next.facilityId && reportAgeMinutes(report.createdAt, now) < 10)
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
@@ -156,6 +165,21 @@ export function checkReportRateLimit(
       ok: false,
       error: "facility_cooldown",
       message: `You reported this place a moment ago. You can report it again in ${remaining} ${unit}.`,
+    };
+  }
+  if (recent.length >= HOURLY_LIMIT) {
+    return {
+      ok: false,
+      error: "hourly_cap",
+      message: "You have sent 20 driver reports in the last hour. Try again later.",
+    };
+  }
+  const day = mine.filter((report) => reportAgeMinutes(report.createdAt, now) <= DAY_MINUTES);
+  if (day.length >= DAILY_LIMIT) {
+    return {
+      ok: false,
+      error: "daily_cap",
+      message: "You have sent 40 driver reports today. Try again tomorrow.",
     };
   }
   return { ok: true };

@@ -24,7 +24,8 @@ export const REPORTS_COLLECTION = "reports";
 /** One document per device hash. Transactions on this document share the rate limit across server instances. */
 export const REPORT_LIMITS_COLLECTION = "reportLimits";
 const REPORT_TTL_MS = 2 * 60 * 60 * 1000;
-const HOUR_MS = 60 * 60 * 1000;
+const LIMIT_TTL_MS = 24 * 60 * 60 * 1000;
+const DAY_MS = LIMIT_TTL_MS;
 
 const GCP_RUNTIME_KEYS = [
   "K_SERVICE",
@@ -354,8 +355,9 @@ export class FirestoreReportStore implements ReportStore {
   }
 
   async commitReport(report: StoredReport, now = new Date()): Promise<ReportCommitResult> {
-    const hourAgo = new Date(now.getTime() - HOUR_MS);
+    const dayAgo = new Date(now.getTime() - DAY_MS);
     const expireAt = this.timestamps.at(new Date(now.getTime() + REPORT_TTL_MS));
+    const limitExpireAt = this.timestamps.at(new Date(now.getTime() + LIMIT_TTL_MS));
     try {
       const saved = await this.db.runTransaction(async (tx) => {
       const limitRef = this.db.collection(REPORT_LIMITS_COLLECTION).doc(report.deviceHash);
@@ -368,7 +370,7 @@ export class FirestoreReportStore implements ReportStore {
           this.db
             .collection(REPORTS_COLLECTION)
             .where("deviceHash", "==", report.deviceHash)
-            .where("createdAt", ">=", this.timestamps.at(hourAgo))
+            .where("createdAt", ">=", this.timestamps.at(dayAgo))
         );
         history = this.toReports(existing.docs).map((item) => ({
           facilityId: item.facilityId,
@@ -387,7 +389,7 @@ export class FirestoreReportStore implements ReportStore {
       }
       const entries = [
         ...history
-          .filter((item) => reportAgeMinutes(item.createdAt, now) <= 60)
+          .filter((item) => reportAgeMinutes(item.createdAt, now) <= 24 * 60)
           .map((item) => ({
             facilityId: item.facilityId,
             createdAt: this.timestamps.at(new Date(item.createdAt)),
@@ -395,7 +397,7 @@ export class FirestoreReportStore implements ReportStore {
           })),
         { facilityId: report.facilityId, createdAt: this.timestamps.at(now), reportId: report.id },
       ];
-      tx.set(limitRef, { deviceHash: report.deviceHash, entries, expireAt });
+      tx.set(limitRef, { deviceHash: report.deviceHash, entries, expireAt: limitExpireAt });
       tx.set(this.db.collection(REPORTS_COLLECTION).doc(report.id), {
         facilityId: report.facilityId,
         status: report.status,
