@@ -40,6 +40,8 @@ import { NavigationHUD } from "./components/NavigationHUD";
 import { CameraModal } from "./components/CameraModal";
 import { ParkingFacilityCard } from "./components/ParkingFacilityCard";
 import { RecentParkingHistory } from "./components/RecentParkingHistory";
+import { LegalNotice } from "./components/LegalNotice";
+import { PRIVACY_POLICY, TERMS_OF_USE, type LegalDocument } from "./content/legal";
 
 const AiParkingAdvisorModal = lazy(() =>
   import("./components/AiParkingAdvisorModal").then((mod) => ({ default: mod.AiParkingAdvisorModal }))
@@ -109,6 +111,7 @@ export default function App() {
   const [activeFilter, setActiveFilter] = useState<FilterType>("all");
   const [sortBy, setSortBy] = useState<"distance" | "spaces" | "price" | "fast_charging">("distance");
   const [mobileView, setMobileView] = useState<"map" | "list">("map");
+  const [legalDocument, setLegalDocument] = useState<LegalDocument | null>(null);
   const [carFocus, setCarFocus] = useState<{ lat: number; lng: number; token: number } | null>(null);
   const [showTflCameras, setShowTflCameras] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
@@ -1769,6 +1772,18 @@ export default function App() {
           onSubmitUpdate={handleSubmitLiveUpdate}
         />
       </Suspense>
+
+      <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-2 text-xs text-slate-500 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <button type="button" onClick={() => setLegalDocument(PRIVACY_POLICY)} className="min-h-11 font-semibold text-slate-700 underline-offset-2 hover:underline">
+          Privacy Policy
+        </button>
+        <button type="button" onClick={() => setLegalDocument(TERMS_OF_USE)} className="min-h-11 font-semibold text-slate-700 underline-offset-2 hover:underline">
+          Terms of Use
+        </button>
+        <span className="text-slate-400">Guidance only. Check the signs.</span>
+      </footer>
+
+      {legalDocument && <LegalNotice document={legalDocument} onClose={() => setLegalDocument(null)} />}
 
       {/* Community Action Toast Notification */}
       {communityToast && (
