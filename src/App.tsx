@@ -27,6 +27,7 @@ import {
 } from "./utils";
 import { matchesOpenNowFilter } from "./utils/parkingHours";
 import { selectedPlaceLeftTheList } from "./utils/selectedPlace";
+import { recordAnalytics } from "./utils/analyticsClient";
 import { classifySecretCandidates, firstUsableSecret, mapsKeyBanner } from "./utils/secrets";
 import {
   loadStoredUser,
@@ -364,6 +365,22 @@ export default function App() {
       }
     }
   };
+
+  useEffect(() => {
+    recordAnalytics("page_view");
+  }, []);
+
+  const countedSearches = useRef(new Set<string>());
+  useEffect(() => {
+    const term = searchQuery.trim().toLowerCase();
+    if (term.length < 2 || countedSearches.current.has(term)) return;
+    const timer = window.setTimeout(() => {
+      if (countedSearches.current.has(term)) return;
+      countedSearches.current.add(term);
+      recordAnalytics("search");
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
 
   // Initial load
   useEffect(() => {

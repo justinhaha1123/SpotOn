@@ -13,7 +13,15 @@ import {
   type ReportStore,
   type StoredReport,
 } from "./src/server/reports/logic.js";
-import { getReportStoreStatus, openReportStore } from "./src/server/reports/openStore.js";
+import { getReportStoreStatus, openReportStore, publicStoreError } from "./src/server/reports/openStore.js";
+import {
+  adminTokenDecision,
+  bearerToken,
+  londonDateKey,
+  openAnalytics,
+  parseClientAnalyticsEvent,
+  type AnalyticsEvent,
+} from "./src/server/analytics.js";
 import { hashDeviceId, newReportId } from "./src/server/reports/store.js";
 import { ADVISOR_BUDGET_MS, COOLING_DOWN_MESSAGE, DEADLINE_MESSAGE, HIGH_DEMAND_MESSAGE, askModelsWithinDeadline, basicParkingAnswer, isHighDemandError, isQuotaError } from "./src/utils/advisorRun.js";
 import { humaniseManeuver, mapManeuverIcon } from "./src/utils/maneuver.js";
@@ -35,6 +43,43 @@ function reports(): ReportStore {
 const PORT = 3000;
 
 app.use(express.json());
+
+async function countAnalytics(event: AnalyticsEvent): Promise<void> {
+  try {
+    const handle = await openAnalytics();
+    if (!handle.configured) return;
+    await handle.sink.increment(londonDateKey(), event);
+  } catch (err) {
+    console.error("Analytics count failed:", publicStoreError(err));
+  }
+}
+
+app.post("/api/analytics", async (req, res) => {
+  const event = parseClientAnalyticsEvent(req.body?.event);
+  if (!event) return res.status(400).json({ success: false, error: "event must be page_view or search" });
+  await countAnalytics(event);
+  return res.status(204).end();
+});
+
+app.get("/api/analytics/daily", async (req, res) => {
+  const presented = bearerToken(req.get("authorization")) || req.get("x-admin-token") || undefined;
+  const decision = adminTokenDecision(presented, process.env.ADMIN_TOKEN);
+  if (decision === "missing") {
+    return res.status(503).json({ success: false, error: "ADMIN_TOKEN is not set." });
+  }
+  if (decision === "rejected") {
+    return res.status(401).json({ success: false, error: "Admin token was rejected." });
+  }
+  const requested = typeof req.query.date === "string" ? req.query.date : "";
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(requested) ? requested : londonDateKey();
+  try {
+    const handle = await openAnalytics();
+    const totals = await handle.sink.read(date);
+    return res.json({ success: true, configured: handle.configured, ...(handle.reason ? { reason: handle.reason } : {}), ...totals });
+  } catch (err) {
+    return res.status(503).json({ success: false, error: publicStoreError(err) });
+  }
+});
 
 export interface ServerCarPark {
   id: string;
@@ -761,6 +806,7 @@ app.get("/api/on-street", async (req, res) => {
   try {
     const payload = await fetchOnStreetRestrictions(lat, lng, radiusM);
     registerFacilities(payload.bays.map((bay) => ({ id: bay.id, lat: bay.lat, lng: bay.lng })));
+    void countAnalytics("on_street_lookup");
     return res.json({ success: true, ...payload });
   } catch (err: any) {
     return res.json({
@@ -790,6 +836,7 @@ app.post("/api/reports", async (req, res) => {
     }
     const recent = await reports().listByFacility(parsed.facilityId, new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString());
     const summary = aggregateFacilityReports(recent);
+    void countAnalytics("report_submission");
     return res.json({ success: true, reportId: stored.id, summary, message: "Thanks, report added" });
   } catch (err) {
     console.error("Driver report failed:", err instanceof Error ? err.message : err);

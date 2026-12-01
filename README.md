@@ -82,3 +82,25 @@ Collection `reports` (document id is the report id):
 Collection `reportLimits` (document id is the device hash) stores the facility ids, report ids, and times from the last hour. `POST /api/reports` updates that document inside a Firestore transaction, so several server instances share the limit of one report per place every 10 minutes and 20 reports an hour. Undoing a report within 10 seconds deletes the report and leaves this rate-limit document in place.
 
 The stored fields are the place, the status, the time, and the device hash. The raw device id, IP address, and precise user location are left out.
+
+## Daily analytics
+
+The server keeps a cookieless counter in Firestore collection `analyticsDaily`. The document id is the London date (`YYYY-MM-DD`). Each document has four numbers only:
+
+| Field | Count |
+| --- | --- |
+| `pageViews` | App loads. The browser sends `{ "event": "page_view" }` to `POST /api/analytics`. |
+| `searches` | Distinct search text typed in this visit, after a short pause. The text itself is not sent or stored. |
+| `reportSubmissions` | Successful `POST /api/reports` calls. |
+| `onStreetLookups` | Successful `GET /api/on-street` lookups inside Greater London. |
+
+There is no cookie, no third-party tracker, and no IP address or device id on these documents. The counter uses the same Firestore credentials as driver reports (`FIREBASE_SERVICE_ACCOUNT_JSON`, or Application Default Credentials on Cloud Run / AI Studio). If Firestore is not configured, counts are skipped.
+
+Read one day with `ADMIN_TOKEN`, which JD adds in the AI Studio Secrets panel. The browser does not get this value.
+
+```bash
+curl -s -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/analytics/daily"
+curl -s -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/analytics/daily?date=2026-12-14"
+```
+
+If `ADMIN_TOKEN` is unset the route returns HTTP 503. A wrong token returns HTTP 401. The response is the four numbers plus `configured`. When Firestore is not configured, `configured` is false and the numbers are zero.
