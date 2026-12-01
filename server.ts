@@ -13,18 +13,30 @@ import {
   type ReportStore,
   type StoredReport,
 } from "./src/server/reports/logic.js";
-import { getReportStoreStatus, openReportStore } from "./src/server/reports/openStore.js";
+import { getReportStoreStatus, openReportStore, publicStoreError } from "./src/server/reports/openStore.js";
+import {
+  adminTokenDecision,
+  bearerToken,
+  londonDateKey,
+  openAnalytics,
+  parseClientAnalyticsEvent,
+  type AnalyticsEvent,
+} from "./src/server/analytics.js";
 import { hashDeviceId, newReportId } from "./src/server/reports/store.js";
+import { firstForwardedAddress, IpReportLimiter } from "./src/server/reports/ipLimit.js";
 import { ADVISOR_BUDGET_MS, COOLING_DOWN_MESSAGE, DEADLINE_MESSAGE, HIGH_DEMAND_MESSAGE, askModelsWithinDeadline, basicParkingAnswer, isHighDemandError, isQuotaError } from "./src/utils/advisorRun.js";
 import { humaniseManeuver, mapManeuverIcon } from "./src/utils/maneuver.js";
 import { classifySecretCandidates, geminiKeyMessage, isUsableSecret, mapsKeyBanner } from "./src/utils/secrets.js";
 import { checkedOnLabel } from "./src/utils/catalogueNotes.js";
 import { factsFromBay, parkHereVerdict } from "./src/utils/parkHere.js";
+import { applyCarParkOccupancy, isOccupancyFresh, summarizeTflOccupancyBays } from "./src/server/occupancy.js";
 
 dotenv.config();
 
 const app = express();
+app.set("trust proxy", 1);
 const reportFilePath = path.join(process.cwd(), "data", "reports.json");
+const ipLimits = new IpReportLimiter();
 let reportStore: ReportStore | null = null;
 const REPORT_UNDO_MS = 10_000;
 
@@ -35,6 +47,43 @@ function reports(): ReportStore {
 const PORT = 3000;
 
 app.use(express.json());
+
+async function countAnalytics(event: AnalyticsEvent): Promise<void> {
+  try {
+    const handle = await openAnalytics();
+    if (!handle.configured) return;
+    await handle.sink.increment(londonDateKey(), event);
+  } catch (err) {
+    console.error("Analytics count failed:", publicStoreError(err));
+  }
+}
+
+app.post("/api/analytics", async (req, res) => {
+  const event = parseClientAnalyticsEvent(req.body?.event);
+  if (!event) return res.status(400).json({ success: false, error: "event must be page_view or search" });
+  await countAnalytics(event);
+  return res.status(204).end();
+});
+
+app.get("/api/analytics/daily", async (req, res) => {
+  const presented = bearerToken(req.get("authorization")) || req.get("x-admin-token") || undefined;
+  const decision = adminTokenDecision(presented, process.env.ADMIN_TOKEN);
+  if (decision === "missing") {
+    return res.status(503).json({ success: false, error: "ADMIN_TOKEN is not set." });
+  }
+  if (decision === "rejected") {
+    return res.status(401).json({ success: false, error: "Admin token was rejected." });
+  }
+  const requested = typeof req.query.date === "string" ? req.query.date : "";
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(requested) ? requested : londonDateKey();
+  try {
+    const handle = await openAnalytics();
+    const totals = await handle.sink.read(date);
+    return res.json({ success: true, configured: handle.configured, ...(handle.reason ? { reason: handle.reason } : {}), ...totals });
+  } catch (err) {
+    return res.status(503).json({ success: false, error: publicStoreError(err) });
+  }
+});
 
 export interface ServerCarPark {
   id: string;
@@ -81,6 +130,8 @@ export interface ServerCarPark {
   paymentMethods?: string | null;
   staffed?: boolean | null;
   confidence?: "live" | "static" | "unverified";
+  /** True when this TfL car park has no occupancy reading newer than 5 minutes. */
+  liveOccupancyUnavailable?: boolean;
   lastUpdated?: string | null;
   jamCam?: any;
   jamCamDistanceM?: number | null;
@@ -435,31 +486,22 @@ export async function fetchTflOccupancy() {
       return cachedTflOccupancy;
     }
     const data = await res.json();
-    const mapped = (Array.isArray(data) ? data : []).map((item: any) => {
-      const hasBays = Array.isArray(item.bays) && item.bays.length > 0;
-      let freeTotal = 0;
-      let occupiedTotal = 0;
-      let allNumeric = hasBays;
-
-      if (hasBays) {
-        for (const bay of item.bays) {
-          const freeNum = (bay.free !== null && bay.free !== undefined && !isNaN(Number(bay.free))) ? Number(bay.free) : null;
-          const occNum = (bay.occupied !== null && bay.occupied !== undefined && !isNaN(Number(bay.occupied))) ? Number(bay.occupied) : null;
-          if (freeNum === null || occNum === null) {
-            allNumeric = false;
-            break;
-          }
-          freeTotal += freeNum;
-          occupiedTotal += occNum;
-        }
+    if (!Array.isArray(data)) {
+      lastOccupancyError = { status: res.status, at: new Date().toISOString() };
+      if (!occupancyDown) {
+        occupancyDown = true;
+        console.warn("TfL occupancy unavailable (unexpected payload); serving static capacity");
       }
-
-      if (allNumeric) {
+      return cachedTflOccupancy;
+    }
+    const mapped = data.map((item: any) => {
+      const summary = summarizeTflOccupancyBays(item.bays);
+      if (summary.confidence === "live") {
         return {
           id: item.id,
           name: item.name,
-          availableSpaces: freeTotal,
-          occupiedSpaces: occupiedTotal,
+          availableSpaces: summary.availableSpaces,
+          occupiedSpaces: summary.occupiedSpaces,
           lastUpdated: new Date().toISOString(),
           confidence: "live"
         };
@@ -475,9 +517,7 @@ export async function fetchTflOccupancy() {
       };
     });
 
-    if (mapped.length > 0) {
-      cachedTflOccupancy = mapped;
-    }
+    cachedTflOccupancy = mapped;
     lastOccupancySuccessAt = new Date().toISOString();
     lastOccupancyError = null;
     if (occupancyDown) {
@@ -609,15 +649,11 @@ async function getMergedCarParks(userLat?: number, userLng?: number): Promise<an
     const jamCamDistanceM = cam ? Math.round(calculateDistanceKm(cp.lat, cp.lng, cam.lat, cam.lon) * 1000) : null;
     const hasLiveCam = Boolean(cam);
 
-    // Join occupancy by TfL id (strip "tfl-" prefix)
+    // Join occupancy by TfL id (strip "tfl-" prefix).
+    // Numbers older than 5 minutes, or from a feed that has never succeeded, are dropped.
     const tflId = cp.id.startsWith("tfl-") ? cp.id.replace(/^tfl-/, "") : cp.id;
     const occ = occupancyMap.get(tflId);
-
-    const isLive = occ && occ.confidence === "live";
-    const availableSpaces = isLive ? occ.availableSpaces : null;
-    const occupiedSpaces = isLive ? occ.occupiedSpaces : null;
-    const lastUpdated = isLive ? occ.lastUpdated : null;
-    const confidence = isLive ? "live" : "static";
+    const applied = applyCarParkOccupancy(occ ?? null, lastOccupancySuccessAt);
 
     return {
       ...cp,
@@ -628,10 +664,11 @@ async function getMergedCarParks(userLat?: number, userLng?: number): Promise<an
       evChargingSpeedKw: null,
       evChargingSpeedLabel: null,
       hasFastCharger: null,
-      availableSpaces,
-      occupiedSpaces,
-      lastUpdated,
-      confidence,
+      availableSpaces: applied.availableSpaces,
+      occupiedSpaces: applied.occupiedSpaces,
+      lastUpdated: applied.lastUpdated,
+      confidence: applied.confidence,
+      liveOccupancyUnavailable: applied.liveOccupancyUnavailable,
       source: "tfl",
       sourceUrl: "https://tfl.gov.uk/modes/driving/station-car-parks",
       verifiedAt: cp.verifiedAt ?? null,
@@ -673,7 +710,7 @@ app.get(["/api/parking", "/api/carparks"], async (req, res) => {
     registerFacilities(allCarParks.map((park: { id: string; lat: number; lng: number }) => ({ id: park.id, lat: park.lat, lng: park.lng })));
 
     const occupancySource: "tfl-live" | "unavailable" =
-      lastOccupancySuccessAt !== null && !lastOccupancyError && allCarParks.some((cp: any) => cp.confidence === "live")
+      isOccupancyFresh(lastOccupancySuccessAt) && allCarParks.some((cp: any) => cp.confidence === "live")
         ? "tfl-live"
         : "unavailable";
 
@@ -761,6 +798,7 @@ app.get("/api/on-street", async (req, res) => {
   try {
     const payload = await fetchOnStreetRestrictions(lat, lng, radiusM);
     registerFacilities(payload.bays.map((bay) => ({ id: bay.id, lat: bay.lat, lng: bay.lng })));
+    void countAnalytics("on_street_lookup");
     return res.json({ success: true, ...payload });
   } catch (err: any) {
     return res.json({
@@ -776,6 +814,14 @@ app.post("/api/reports", async (req, res) => {
   const parsed = validateReportRequest(req.body ?? {}, knownFacilityIds());
   if (!parsed.ok) return res.status(400).json({ success: false, error: parsed.error });
   const deviceHash = hashDeviceId(parsed.deviceId);
+  const address = firstForwardedAddress(req.headers["x-forwarded-for"], req.ip);
+  const ipHash = address ? hashDeviceId(`ip:${address}`) : null;
+  if (ipHash) {
+    const ipDecision = ipLimits.check(ipHash, parsed.facilityId);
+    if (!ipDecision.ok) {
+      return res.status(429).json({ success: false, error: ipDecision.error, message: ipDecision.message });
+    }
+  }
   const stored: StoredReport = {
     id: newReportId(),
     facilityId: parsed.facilityId,
@@ -788,8 +834,10 @@ app.post("/api/reports", async (req, res) => {
     if (!committed.ok) {
       return res.status(429).json({ success: false, error: committed.error, message: committed.message });
     }
+    if (ipHash) ipLimits.record(ipHash, parsed.facilityId);
     const recent = await reports().listByFacility(parsed.facilityId, new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString());
     const summary = aggregateFacilityReports(recent);
+    void countAnalytics("report_submission");
     return res.json({ success: true, reportId: stored.id, summary, message: "Thanks, report added" });
   } catch (err) {
     console.error("Driver report failed:", err instanceof Error ? err.message : err);

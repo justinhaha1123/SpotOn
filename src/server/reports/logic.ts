@@ -18,6 +18,9 @@ export interface StoredReport {
   deviceHash: string;
 }
 
+/** Plain-language confidence from the active driver reports for one place. */
+export type ReportConfidence = "Low" | "Medium" | "High";
+
 export interface DriverReportSummary {
   facilityId: string;
   status: ReportStatus;
@@ -27,12 +30,15 @@ export interface DriverReportSummary {
   ageMinutes: number;
   faded: boolean;
   conflicting: boolean;
+  confidence: ReportConfidence;
   text: string;
 }
 
+export type ReportLimitError = "facility_cooldown" | "hourly_cap" | "daily_cap" | "burst";
+
 export type ReportCommitResult =
   | { ok: true; report: StoredReport }
-  | { ok: false; error: "facility_cooldown" | "hourly_cap"; message: string };
+  | { ok: false; error: ReportLimitError; message: string };
 
 export interface ReportStore {
   listSince(sinceIso: string): Promise<StoredReport[]>;
@@ -45,6 +51,25 @@ export interface ReportStore {
 const FADE_MINUTES = 60;
 const IGNORE_MINUTES = 120;
 const MAJORITY_MINUTES = 30;
+
+/**
+ * Confidence from reports that are still active (younger than 2 hours).
+ * One report is Low. Two agreeing within 30 minutes is Medium. Three or more
+ * agreeing within 30 minutes is High. Mixed statuses among active reports stay Low.
+ */
+export function reportConfidence(reports: StoredReport[], now = new Date()): ReportConfidence {
+  const facilityId = reports[0]?.facilityId;
+  const active = reports.filter((report) => {
+    if (facilityId && report.facilityId !== facilityId) return false;
+    return reportWeight(reportAgeMinutes(report.createdAt, now)) > 0;
+  });
+  if (active.length === 0) return "Low";
+  if (new Set(active.map((report) => report.status)).size !== 1) return "Low";
+  const agreeingRecently = active.filter((report) => reportAgeMinutes(report.createdAt, now) <= MAJORITY_MINUTES);
+  if (agreeingRecently.length >= 3) return "High";
+  if (agreeingRecently.length >= 2) return "Medium";
+  return "Low";
+}
 
 export function reportAgeMinutes(createdAt: string, now: Date): number {
   const time = new Date(createdAt).getTime();
@@ -93,6 +118,7 @@ export function aggregateFacilityReports(reports: StoredReport[], now = new Date
   const ageLabel = fresh ? formatRelativeTime(latest.report.createdAt, now.getTime()) : `${ageMinutes} min ago`;
   const reportCount = scored.length;
   const label = REPORT_LABELS[status];
+  const confidence = reportConfidence(scored.map((item) => item.report), now);
   return {
     facilityId,
     status,
@@ -102,7 +128,8 @@ export function aggregateFacilityReports(reports: StoredReport[], now = new Date
     ageMinutes,
     faded,
     conflicting: new Set(pool.map((item) => item.report.status)).size > 1,
-    text: `Drivers reported: ${label} · ${ageLabel} · ${reportCount} ${reportCount === 1 ? "report" : "reports"}`,
+    confidence,
+    text: `Drivers reported: ${label} · ${confidence} confidence · ${ageLabel} · ${reportCount} ${reportCount === 1 ? "report" : "reports"}`,
   };
 }
 
@@ -128,23 +155,30 @@ export function aggregateByFacility(reports: StoredReport[], now = new Date()): 
 
 export interface RateLimitDecision {
   ok: boolean;
-  error?: "facility_cooldown" | "hourly_cap";
+  error?: ReportLimitError;
   message?: string;
 }
+
+const BURST_LIMIT = 4;
+const HOURLY_LIMIT = 20;
+const DAILY_LIMIT = 40;
+const DAY_MINUTES = 24 * 60;
 
 export function checkReportRateLimit(
   history: Pick<StoredReport, "facilityId" | "deviceHash" | "createdAt">[],
   next: { facilityId: string; deviceHash: string },
   now = new Date()
 ): RateLimitDecision {
-  const recent = history.filter((report) => report.deviceHash === next.deviceHash && reportAgeMinutes(report.createdAt, now) <= 60);
-  if (recent.length >= 20) {
+  const mine = history.filter((report) => report.deviceHash === next.deviceHash);
+  const burst = mine.filter((report) => reportAgeMinutes(report.createdAt, now) < 1);
+  if (burst.length >= BURST_LIMIT) {
     return {
       ok: false,
-      error: "hourly_cap",
-      message: "You have sent 20 driver reports in the last hour. Try again later.",
+      error: "burst",
+      message: "Too many reports in a short time. Wait a minute and try again.",
     };
   }
+  const recent = mine.filter((report) => reportAgeMinutes(report.createdAt, now) <= 60);
   const samePlace = recent
     .filter((report) => report.facilityId === next.facilityId && reportAgeMinutes(report.createdAt, now) < 10)
     .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
@@ -156,6 +190,21 @@ export function checkReportRateLimit(
       ok: false,
       error: "facility_cooldown",
       message: `You reported this place a moment ago. You can report it again in ${remaining} ${unit}.`,
+    };
+  }
+  if (recent.length >= HOURLY_LIMIT) {
+    return {
+      ok: false,
+      error: "hourly_cap",
+      message: "You have sent 20 driver reports in the last hour. Try again later.",
+    };
+  }
+  const day = mine.filter((report) => reportAgeMinutes(report.createdAt, now) <= DAY_MINUTES);
+  if (day.length >= DAILY_LIMIT) {
+    return {
+      ok: false,
+      error: "daily_cap",
+      message: "You have sent 40 driver reports today. Try again tomorrow.",
     };
   }
   return { ok: true };

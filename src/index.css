@@ -63,3 +63,31 @@ html.spoton-timer-open .gm-style-iw-d {
   white-space: nowrap;
   border: 0;
 }
+
+html,
+body,
+#root {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+/* Phone width around 375px: 44px taps, scrolling header actions, no sideways page scroll. */
+@media (max-width: 480px) {
+  .spoton-phone-actions {
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+  .spoton-phone-actions > * {
+    min-height: 44px;
+    min-width: 44px;
+    flex: 0 0 auto;
+  }
+  .spoton-tap {
+    min-height: 44px;
+  }
+  .spoton-sheet .break-words {
+    overflow-wrap: anywhere;
+  }
+}

@@ -72,7 +72,7 @@ export class JsonFileReportStore implements ReportStore {
   }
 
   private pruneLimits(now: Date): void {
-    this.limits = this.limits.filter((entry) => reportAgeMinutes(entry.createdAt, now) <= 60);
+    this.limits = this.limits.filter((entry) => reportAgeMinutes(entry.createdAt, now) <= 24 * 60);
   }
 
   private since(sinceIso: string, facilityId?: string): StoredReport[] {

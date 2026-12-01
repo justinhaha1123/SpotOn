@@ -65,7 +65,7 @@ In the console: Firestore → Time-to-live → Create policy → collection grou
 
 Firestore can take a while to delete a document after `expireAt`. The API already ignores reports older than two hours, so the screen does not wait on that deletion.
 
-`reportLimits` documents also carry `expireAt` (two hours after the latest report from that device). Add the same kind of policy on collection group `reportLimits` if you want those documents removed automatically. The rate limit reads the timestamps inside the document, so it stays correct while the document exists.
+`reportLimits` documents also carry `expireAt` (24 hours after the latest report from that device). Add the same kind of policy on collection group `reportLimits` if you want those documents removed automatically. The rate limit reads the timestamps inside the document, so it stays correct while the document exists. Report documents themselves still expire after two hours.
 
 ### Documents
 
@@ -79,6 +79,28 @@ Collection `reports` (document id is the report id):
 | `deviceHash` | SHA-256 of the anonymous device id |
 | `expireAt` | TTL time, two hours after the report |
 
-Collection `reportLimits` (document id is the device hash) stores the facility ids, report ids, and times from the last hour. `POST /api/reports` updates that document inside a Firestore transaction, so several server instances share the limit of one report per place every 10 minutes and 20 reports an hour. Undoing a report within 10 seconds deletes the report and leaves this rate-limit document in place.
+Collection `reportLimits` (document id is the device hash) stores the facility ids, report ids, and times from the last 24 hours. `POST /api/reports` updates that document inside a Firestore transaction, so several server instances share the limit: one report per place every 10 minutes, 4 reports in a rolling minute, 20 reports an hour, and 40 reports a day. The same rules also apply to a hash of the client IP on each server process. The raw IP is not stored. Undoing a report within 10 seconds deletes the report and leaves this rate-limit document in place.
 
 The stored fields are the place, the status, the time, and the device hash. The raw device id, IP address, and precise user location are left out.
+
+## Daily analytics
+
+The server keeps a cookieless counter in Firestore collection `analyticsDaily`. The document id is the London date (`YYYY-MM-DD`). Each document has four numbers only:
+
+| Field | Count |
+| --- | --- |
+| `pageViews` | App loads. The browser sends `{ "event": "page_view" }` to `POST /api/analytics`. |
+| `searches` | Distinct search text typed in this visit, after a short pause. The text itself is not sent or stored. |
+| `reportSubmissions` | Successful `POST /api/reports` calls. |
+| `onStreetLookups` | Successful `GET /api/on-street` lookups inside Greater London. |
+
+There is no cookie, no third-party tracker, and no IP address or device id on these documents. The counter uses the same Firestore credentials as driver reports (`FIREBASE_SERVICE_ACCOUNT_JSON`, or Application Default Credentials on Cloud Run / AI Studio). If Firestore is not configured, counts are skipped.
+
+Read one day with `ADMIN_TOKEN`, which JD adds in the AI Studio Secrets panel. The browser does not get this value.
+
+```bash
+curl -s -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/analytics/daily"
+curl -s -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/analytics/daily?date=2026-12-14"
+```
+
+If `ADMIN_TOKEN` is unset the route returns HTTP 503. A wrong token returns HTTP 401. The response is the four numbers plus `configured`. When Firestore is not configured, `configured` is false and the numbers are zero.
