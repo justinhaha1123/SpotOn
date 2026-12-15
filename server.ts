@@ -4,6 +4,8 @@ import { createServer as createViteServer } from "vite";
 import dotenv from "dotenv";
 import { SEED_CAR_PARKS } from "./src/data/seedCarParks.js";
 import { fetchOnStreetRestrictions, ON_STREET_COVERAGE_NOTE } from "./src/server/onStreet.js";
+import { openOsmCatalogue, osmViewport } from "./src/server/osmCatalogueStore.js";
+import { OSM_COPYRIGHT, OSM_COPYRIGHT_URL } from "./src/server/osmCatalogue.js";
 import { facilitiesNear, isKnownFacility, knownFacilityIds, registerFacilities } from "./src/server/reports/knownFacilities.js";
 import {
   aggregateByFacility,
@@ -702,6 +704,32 @@ async function getMergedCarParks(userLat?: number, userLng?: number): Promise<an
 }
 
 // All parking facilities with live dynamic occupancy & nearby cameras
+app.get("/api/osm-car-parks", (req, res) => {
+  const south = parseFloat(String(req.query.south ?? ""));
+  const west = parseFloat(String(req.query.west ?? ""));
+  const north = parseFloat(String(req.query.north ?? ""));
+  const east = parseFloat(String(req.query.east ?? ""));
+  if (![south, west, north, east].every(Number.isFinite) || south >= north || west >= east) {
+    return res.status(400).json({ success: false, error: "south, west, north and east are required" });
+  }
+  const span = Math.max(north - south, east - west);
+  if (span > 1.2) {
+    return res.json({
+      success: true,
+      mode: "clusters",
+      parks: [],
+      clusters: [],
+      inView: 0,
+      total: osmViewport({ south, west, north, east }).total,
+      credit: OSM_COPYRIGHT,
+      creditUrl: OSM_COPYRIGHT_URL,
+      note: "Zoom in to load OpenStreetMap car parks for this part of London.",
+    });
+  }
+  const view = osmViewport({ south, west, north, east });
+  return res.json({ success: true, ...view, credit: OSM_COPYRIGHT, creditUrl: OSM_COPYRIGHT_URL });
+});
+
 app.get(["/api/parking", "/api/carparks"], async (req, res) => {
   try {
     const userLat = parseFloat(req.query.lat as string);
@@ -1318,6 +1346,7 @@ async function start() {
   activeSeedCarParks = validateSeed();
   registerFacilities(activeSeedCarParks.map((park) => ({ id: park.id, lat: park.lat, lng: park.lng })));
   reportStore = await openReportStore({ filePath: reportFilePath });
+  await openOsmCatalogue();
 
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

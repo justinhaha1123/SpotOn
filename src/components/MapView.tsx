@@ -34,6 +34,8 @@ import { carParkStayMinutes, factsFromBay, parkHereVerdict } from "../utils/park
 import { googleMapPadding } from "../utils/infoWindowFit";
 import type { DriverReportSummary } from "../server/reports/logic";
 import { carParkSpaceLabel } from "../server/occupancy";
+import { OsmCarParkCard, OsmCopyright, useOsmViewport } from "./OsmCarParkLayer";
+import type { OsmBBox, OsmParkingFeature } from "../server/osmCatalogue";
 
 let googleMapsAuthFailed = false;
 
@@ -188,6 +190,9 @@ const GoogleMapInner: React.FC<GoogleMapInnerProps> = ({
   const [mapReady, setMapReady] = useState(false);
   const [hasMovedSinceSearch, setHasMovedSinceSearch] = useState(false);
   const [isSearchingArea, setIsSearchingArea] = useState(false);
+  const [osmBounds, setOsmBounds] = useState<OsmBBox | null>(null);
+  const [selectedOsmPark, setSelectedOsmPark] = useState<OsmParkingFeature | null>(null);
+  const osmView = useOsmViewport(osmBounds);
   const lastSearchedCenterRef = useRef<{ lat: number; lng: number } | null>(null);
 
   useEffect(() => {
@@ -242,6 +247,45 @@ const GoogleMapInner: React.FC<GoogleMapInnerProps> = ({
       setMapReady(false);
     };
   }, [map, apiLoaded]);
+
+  useEffect(() => {
+    if (!map) return;
+    let timer = 0;
+    const update = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        try {
+          const bounds = map.getBounds();
+          if (!bounds) return;
+          const northEast = bounds.getNorthEast();
+          const southWest = bounds.getSouthWest();
+          setOsmBounds({
+            south: southWest.lat(),
+            west: southWest.lng(),
+            north: northEast.lat(),
+            east: northEast.lng(),
+          });
+        } catch {
+          /* Bounds are unavailable until the map has a projection. */
+        }
+      }, 200);
+    };
+    update();
+    let listener: { remove: () => void } | null = null;
+    try {
+      listener = map.addListener("idle", update);
+    } catch {
+      return;
+    }
+    return () => {
+      window.clearTimeout(timer);
+      try {
+        listener?.remove();
+      } catch {
+        /* Map already gone. */
+      }
+    };
+  }, [map]);
 
   const attachMarkers = shouldAttachMapMarkers({
     authFailed: googleMapsAuthFailed,
@@ -538,6 +582,36 @@ const GoogleMapInner: React.FC<GoogleMapInnerProps> = ({
           </AdvancedMarker>
         );
       })}
+
+      {attachMarkers && osmView?.parks.map((park) => (
+        <AdvancedMarker
+          key={park.id}
+          position={{ lat: park.lat, lng: park.lng }}
+          onClick={() => setSelectedOsmPark(park)}
+          title={park.accessLabel ? `${park.name} — ${park.accessLabel}` : park.name}
+          zIndex={selectedOsmPark?.id === park.id ? 550 : 140}
+        >
+          <div className={`w-3.5 h-3.5 rounded-full border-2 border-white shadow ${park.accessLabel ? "bg-amber-500" : "bg-slate-600"} ${selectedOsmPark?.id === park.id ? "scale-125" : ""}`} />
+        </AdvancedMarker>
+      ))}
+
+      {attachMarkers && osmView?.clusters.map((cluster) => (
+        <AdvancedMarker
+          key={cluster.id}
+          position={{ lat: cluster.lat, lng: cluster.lng }}
+          onClick={() => {
+            const zoom = map?.getZoom() ?? 12;
+            map?.panTo({ lat: cluster.lat, lng: cluster.lng });
+            map?.setZoom(Math.min(zoom + 2, 17));
+          }}
+          title={`${cluster.count} OpenStreetMap car parks`}
+          zIndex={160}
+        >
+          <div className="min-h-11 min-w-11 rounded-full bg-slate-900 text-white text-xs font-bold flex items-center justify-center border-2 border-white shadow px-2">
+            {cluster.count}
+          </div>
+        </AdvancedMarker>
+      ))}
 
       {attachMarkers && showOnStreet &&
         onStreetBays.map((bay) =>
@@ -943,6 +1017,11 @@ const GoogleMapInner: React.FC<GoogleMapInnerProps> = ({
           <span>{showTflCameras ? "TfL Cameras On" : "Show Cameras"}</span>
         </button>
       </div>
+
+      <div className="absolute top-4 left-4 z-10 flex max-w-[calc(100%-5.5rem)] pointer-events-none">
+        <OsmCopyright />
+      </div>
+      {selectedOsmPark && <OsmCarParkCard park={selectedOsmPark} onClose={() => setSelectedOsmPark(null)} />}
 
       {/* Map Legend Overlay. Marker colour is category; the dot is the only availability signal. */}
       <div className="absolute bottom-4 left-4 z-10 hidden sm:flex flex-wrap items-center gap-3 bg-white/90 backdrop-blur-md px-3.5 py-1.5 rounded-xl shadow-sm border border-slate-200/80 text-[11px] text-slate-600 max-w-[90%]">
