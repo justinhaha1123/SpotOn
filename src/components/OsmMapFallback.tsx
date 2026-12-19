@@ -1,9 +1,11 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { OnStreetBay, ParkingFacility } from "../types";
 import type { DriverReportSummary } from "../server/reports/logic";
 import { carParkSpaceLabel } from "../server/occupancy";
+import { OsmCarParkCard, OsmCopyright, useOsmViewport } from "./OsmCarParkLayer";
+import type { OsmBBox, OsmParkingFeature } from "../server/osmCatalogue";
 
 interface OsmMapFallbackProps {
   facilities: ParkingFacility[];
@@ -47,6 +49,10 @@ export const OsmMapFallback: React.FC<OsmMapFallbackProps> = ({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const osmLayerRef = useRef<L.LayerGroup | null>(null);
+  const [osmBounds, setOsmBounds] = useState<OsmBBox | null>(null);
+  const [selectedOsmPark, setSelectedOsmPark] = useState<OsmParkingFeature | null>(null);
+  const osmView = useOsmViewport(osmBounds);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -58,6 +64,17 @@ export const OsmMapFallback: React.FC<OsmMapFallbackProps> = ({
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     }).addTo(map);
     layerRef.current = L.layerGroup().addTo(map);
+    osmLayerRef.current = L.layerGroup().addTo(map);
+    map.on("moveend", () => {
+      const bounds = map.getBounds();
+      setOsmBounds({
+        south: bounds.getSouth(),
+        west: bounds.getWest(),
+        north: bounds.getNorth(),
+        east: bounds.getEast(),
+      });
+    });
+    map.fire("moveend");
     mapRef.current = map;
     const timer = window.setTimeout(() => map.invalidateSize(), 200);
     return () => {
@@ -65,6 +82,7 @@ export const OsmMapFallback: React.FC<OsmMapFallbackProps> = ({
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
+      osmLayerRef.current = null;
     };
     // Map instance is created once. Marker updates are a separate effect.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -177,10 +195,53 @@ export const OsmMapFallback: React.FC<OsmMapFallbackProps> = ({
   }, [selectedFacility, selectedOnStreetId, onStreetBays]);
 
   useEffect(() => {
+    const group = osmLayerRef.current;
+    if (!group) return;
+    group.clearLayers();
+    for (const park of osmView?.parks ?? []) {
+      const selected = selectedOsmPark?.id === park.id;
+      const marker = L.circleMarker([park.lat, park.lng], {
+        radius: selected ? 8 : 5,
+        color: "#ffffff",
+        weight: 2,
+        fillColor: park.accessLabel ? "#f59e0b" : "#334155",
+        fillOpacity: 0.95,
+      });
+      marker.bindTooltip(park.accessLabel ? `${park.name} — ${park.accessLabel}` : park.name, { direction: "top" });
+      marker.on("click", () => setSelectedOsmPark(park));
+      marker.addTo(group);
+    }
+    for (const cluster of osmView?.clusters ?? []) {
+      const marker = L.circleMarker([cluster.lat, cluster.lng], {
+        radius: 14,
+        color: "#ffffff",
+        weight: 2,
+        fillColor: "#0f172a",
+        fillOpacity: 0.92,
+      });
+      marker.bindTooltip(`${cluster.count} OpenStreetMap car parks`, { direction: "top" });
+      marker.on("click", () => {
+        const map = mapRef.current;
+        if (!map) return;
+        map.setView([cluster.lat, cluster.lng], Math.min(map.getZoom() + 2, 17));
+      });
+      marker.addTo(group);
+    }
+  }, [osmView, selectedOsmPark]);
+
+  useEffect(() => {
     const map = mapRef.current;
     if (!map || !carFocus) return;
     map.setView([carFocus.lat, carFocus.lng], Math.max(map.getZoom(), 17));
   }, [carFocus]);
 
-  return <div ref={containerRef} className="absolute inset-0 z-0" role="application" aria-label="OpenStreetMap of parking locations" />;
+  return (
+    <div className="absolute inset-0 z-0">
+      <div ref={containerRef} className="absolute inset-0" role="application" aria-label="OpenStreetMap of parking locations" />
+      <div className="absolute bottom-2 left-2 z-[500] flex max-w-[calc(100%-1rem)] pointer-events-none">
+        <OsmCopyright />
+      </div>
+      {selectedOsmPark && <OsmCarParkCard park={selectedOsmPark} onClose={() => setSelectedOsmPark(null)} />}
+    </div>
+  );
 };

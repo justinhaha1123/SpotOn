@@ -104,3 +104,17 @@ curl -s -H "Authorization: Bearer $ADMIN_TOKEN" "https://<your-app>/api/analytic
 ```
 
 If `ADMIN_TOKEN` is unset the route returns HTTP 503. A wrong token returns HTTP 401. The response is the four numbers plus `configured`. When Firestore is not configured, `configured` is false and the numbers are zero.
+
+## OpenStreetMap car parks
+
+Greater London car parks tagged `amenity=parking` are imported from the Overpass API. The import is a command, not a request the browser makes. Run it once after deploy, then weekly. It is safe to run again: the same OSM id is updated, OSM documents that disappeared are removed, and seed prices and operators are never written.
+
+```bash
+npm run import:osm
+```
+
+The command writes `data/osm-car-parks.json` (gitignored). When `FIREBASE_SERVICE_ACCOUNT_JSON` or Application Default Credentials are already configured, it also upserts Firestore collection `osmCarParks`. It does not read or write `reports`. Do not put a service-account JSON file in the repo.
+
+The server loads that catalogue once at startup. `GET /api/osm-car-parks?south=&west=&north=&east=` returns the pins in the current map view, or clusters when the view is crowded. Missing capacity, price and availability are `Unknown`, never zero. `access=private` and `access=customers` stay on the map with a Private or Customers only badge.
+
+The app shows [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright). That credit is required by the Open Database Licence.

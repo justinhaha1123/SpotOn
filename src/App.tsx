@@ -1507,6 +1507,7 @@ export default function App() {
                 <li>TfL station car parks and their tariffs come from the TfL Unified API. A free-space count is live only when the occupancy feed responds.</li>
                 <li>Other car parks are an unverified catalogue. Their prices and bay counts are not live and were not confirmed against the operator.</li>
                 <li>On-street rows are parking rules, never free bays. Camden publishes rules as open data. OpenStreetMap covers mapped kerbs. There is no London-wide live on-street occupancy feed.</li>
+                <li>Other car parks on the map come from OpenStreetMap. A missing capacity, price or space count is unknown, not zero. Private and customer car parks stay visible and are labelled. <a className="font-semibold text-blue-700 underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a></li>
                 <li>The assistant does not run without GEMINI_API_KEY, and it is not allowed to invent figures.</li>
               </ul>
             </details>
@@ -1804,6 +1805,7 @@ export default function App() {
         <button type="button" onClick={() => setLegalDocument(TERMS_OF_USE)} className="min-h-11 font-semibold text-slate-700 underline-offset-2 hover:underline">
           Terms of Use
         </button>
+        <a className="min-h-11 inline-flex items-center font-semibold text-slate-700 underline-offset-2 hover:underline" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
         <span className="text-slate-400">Guidance only. Check the signs.</span>
       </footer>
 
