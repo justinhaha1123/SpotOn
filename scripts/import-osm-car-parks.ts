@@ -4,12 +4,16 @@
  * Firebase credentials are already configured. Never edits seed rows or the reports collection.
  *
  *   npm run import:osm
+ *   npm run import:osm -- --seed
+ *
+ * --seed rewrites the bundled catalogue at src/data/osm-car-parks.seed.json and does not write Firestore.
  */
 import { mkdir, writeFile } from "fs/promises";
 import path from "path";
 import { getFirestore } from "firebase-admin/firestore";
 import { SEED_CAR_PARKS } from "../src/data/seedCarParks.ts";
 import {
+  compactOsmPark,
   dedupeOsmCarParks,
   featureFromOverpass,
   type CataloguePlace,
@@ -128,10 +132,33 @@ async function writeFirestore(parks: OsmParkingFeature[]): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  const writeSeed = process.argv.includes("--seed");
   const elements = await fetchOverpass();
   const features = elements.map(featureFromOverpass).filter((park): park is OsmParkingFeature => park != null);
   const existing = [...seedPlaces(), ...(await tflPlaces())];
   const result = dedupeOsmCarParks(existing, features);
+  if (writeSeed) {
+    const seedPath = path.join(process.cwd(), "src", "data", "osm-car-parks.seed.json");
+    await mkdir(path.dirname(seedPath), { recursive: true });
+    const body = JSON.stringify({
+      source: "openstreetmap",
+      credit: "© OpenStreetMap contributors",
+      parks: result.kept.map(compactOsmPark),
+    });
+    await writeFile(seedPath, body, "utf8");
+    console.log(JSON.stringify({
+      rawElements: elements.length,
+      parsed: features.length,
+      kept: result.kept.length,
+      droppedAgainstExisting: result.droppedAgainstExisting,
+      droppedWithinOsm: result.droppedWithinOsm,
+      labelledPrivate: result.labelledPrivate,
+      labelledCustomersOnly: result.labelledCustomersOnly,
+      file: "src/data/osm-car-parks.seed.json",
+      bytes: Buffer.byteLength(body),
+    }));
+    return;
+  }
   const filePath = path.join(process.cwd(), "data", "osm-car-parks.json");
   await mkdir(path.dirname(filePath), { recursive: true });
   await writeFile(

@@ -107,14 +107,28 @@ If `ADMIN_TOKEN` is unset the route returns HTTP 503. A wrong token returns HTTP
 
 ## OpenStreetMap car parks
 
-Greater London car parks tagged `amenity=parking` are imported from the Overpass API. The import is a command, not a request the browser makes. Run it once after deploy, then weekly. It is safe to run again: the same OSM id is updated, OSM documents that disappeared are removed, and seed prices and operators are never written.
+Greater London car parks tagged `amenity=parking` are imported from the Overpass API. The browser does not call Overpass. A starter catalogue is committed at `src/data/osm-car-parks.seed.json`, so syncing and publishing in AI Studio is enough to show the pins. No Firebase key is required for that first load.
+
+The server loads the catalogue once at startup, in this order:
+
+1. Firestore collection `osmCarParks`, if that collection has rows.
+2. `data/osm-car-parks.json`, if a local import has written it. That folder is gitignored.
+3. The bundled seed file.
+
+To refresh the bundled file later, without writing Firestore:
+
+```bash
+npm run import:osm -- --seed
+```
+
+Commit the updated `src/data/osm-car-parks.seed.json`. The weekly Firestore import stays optional. It is safe to run again: the same OSM id is updated, OSM documents that disappeared are removed, and seed prices and operators are never written.
 
 ```bash
 npm run import:osm
 ```
 
-The command writes `data/osm-car-parks.json` (gitignored). When `FIREBASE_SERVICE_ACCOUNT_JSON` or Application Default Credentials are already configured, it also upserts Firestore collection `osmCarParks`. It does not read or write `reports`. Do not put a service-account JSON file in the repo.
+That command writes `data/osm-car-parks.json`. When `FIREBASE_SERVICE_ACCOUNT_JSON` or Application Default Credentials are already configured, it also upserts `osmCarParks`. It does not read or write `reports`. Do not put a service-account JSON file in the repo.
 
-The server loads that catalogue once at startup. `GET /api/osm-car-parks?south=&west=&north=&east=` returns the pins in the current map view, or clusters when the view is crowded. Missing capacity, price and availability are `Unknown`, never zero. `access=private` and `access=customers` stay on the map with a Private or Customers only badge.
+`GET /api/osm-car-parks?south=&west=&north=&east=` returns the pins in the current map view, or clusters when the view is crowded. The response `source` is `firestore`, `file`, or `seed`. Missing capacity, price and availability are `Unknown`, never zero. `access=private` and `access=customers` stay on the map with a Private or Customers only badge.
 
 The app shows [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright). That credit is required by the Open Database Licence.
