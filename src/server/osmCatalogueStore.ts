@@ -1,5 +1,7 @@
+import { existsSync } from "fs";
 import { readFile } from "fs/promises";
 import path from "path";
+import { fileURLToPath } from "url";
 import { applicationDefault, cert, getApps, initializeApp } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { resolveFirestoreSettings } from "./reports/firestoreStore.js";
@@ -13,19 +15,22 @@ import {
 
 export const OSM_CAR_PARKS_COLLECTION = "osmCarParks";
 export const OSM_CATALOGUE_FILE = path.join(process.cwd(), "data", "osm-car-parks.json");
+export const OSM_SEED_FILE_NAME = path.join("src", "data", "osm-car-parks.seed.json");
+
+export type OsmCatalogueSource = "firestore" | "file" | "seed" | "empty";
 
 let catalogue: OsmParkingFeature[] = [];
-let catalogueSource: "firestore" | "file" | "empty" = "empty";
+let catalogueSource: OsmCatalogueSource = "empty";
 
 export function osmCatalogueSize(): number {
   return catalogue.length;
 }
 
-export function osmCatalogueSource(): "firestore" | "file" | "empty" {
+export function osmCatalogueSource(): OsmCatalogueSource {
   return catalogueSource;
 }
 
-export function replaceOsmCatalogue(parks: OsmParkingFeature[], source: "firestore" | "file" | "empty"): void {
+export function replaceOsmCatalogue(parks: OsmParkingFeature[], source: OsmCatalogueSource): void {
   catalogue = parks;
   catalogueSource = source;
 }
@@ -86,17 +91,50 @@ export async function readOsmCatalogueFirestore(env: NodeJS.ProcessEnv = process
   }
 }
 
-/** One load at startup. Page requests only filter this memory. */
-export async function openOsmCatalogue(env: NodeJS.ProcessEnv = process.env, filePath = OSM_CATALOGUE_FILE): Promise<void> {
-  const remote = await readOsmCatalogueFirestore(env);
-  if (remote && remote.length > 0) {
-    replaceOsmCatalogue(remote, "firestore");
-    return;
-  }
-  const local = await readOsmCatalogueFile(filePath);
-  replaceOsmCatalogue(local, local.length > 0 ? "file" : "empty");
+/** Firestore rows win. An empty Firestore result falls through to the local import, then the bundled seed. */
+export function chooseOsmCatalogue(
+  firestore: OsmParkingFeature[] | null,
+  file: OsmParkingFeature[],
+  seed: OsmParkingFeature[]
+): { parks: OsmParkingFeature[]; source: OsmCatalogueSource } {
+  if (firestore && firestore.length > 0) return { parks: firestore, source: "firestore" };
+  if (file.length > 0) return { parks: file, source: "file" };
+  if (seed.length > 0) return { parks: seed, source: "seed" };
+  return { parks: [], source: "empty" };
 }
 
-export function osmViewport(bbox: OsmBBox): OsmViewport & { total: number; source: "firestore" | "file" | "empty" } {
+function moduleDirectory(): string | undefined {
+  if (typeof __dirname === "string" && __dirname) return __dirname;
+  try {
+    return path.dirname(fileURLToPath(import.meta.url));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Dev runs from the repo root. The production bundle lives in dist/, so the seed is resolved from both. */
+export function resolveOsmSeedPath(cwd = process.cwd(), moduleDir = moduleDirectory()): string | null {
+  const candidates = [path.join(cwd, OSM_SEED_FILE_NAME)];
+  if (moduleDir) {
+    candidates.push(path.join(moduleDir, "..", OSM_SEED_FILE_NAME));
+    candidates.push(path.join(moduleDir, OSM_SEED_FILE_NAME));
+  }
+  return candidates.find((candidate) => existsSync(candidate)) ?? null;
+}
+
+/** One load at startup. Page requests only filter this memory. */
+export async function openOsmCatalogue(
+  env: NodeJS.ProcessEnv = process.env,
+  filePath = OSM_CATALOGUE_FILE,
+  seedPath = resolveOsmSeedPath()
+): Promise<void> {
+  const remote = await readOsmCatalogueFirestore(env);
+  const local = await readOsmCatalogueFile(filePath);
+  const seed = seedPath ? await readOsmCatalogueFile(seedPath) : [];
+  const chosen = chooseOsmCatalogue(remote, local, seed);
+  replaceOsmCatalogue(chosen.parks, chosen.source);
+}
+
+export function osmViewport(bbox: OsmBBox): OsmViewport & { total: number; source: OsmCatalogueSource } {
   return { ...presentViewport(catalogue, bbox), total: catalogue.length, source: catalogueSource };
 }

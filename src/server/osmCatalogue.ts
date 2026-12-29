@@ -145,6 +145,20 @@ function richness(park: OsmParkingFeature): number {
   );
 }
 
+/** Fields the map and the car-park card read. Coordinates are rounded to about 1 metre. */
+export function compactOsmPark(park: OsmParkingFeature): Record<string, string | number> {
+  const row: Record<string, string | number> = {
+    id: park.id,
+    name: park.name,
+    lat: Math.round(park.lat * 1e5) / 1e5,
+    lng: Math.round(park.lng * 1e5) / 1e5,
+  };
+  if (park.capacity != null) row.capacity = park.capacity;
+  if (park.fee != null) row.fee = park.fee;
+  if (park.accessLabel) row.accessLabel = park.accessLabel;
+  return row;
+}
+
 export function featureFromOverpass(element: OverpassElement): OsmParkingFeature | null {
   const type = element.type;
   if ((type !== "node" && type !== "way" && type !== "relation") || typeof element.id !== "number") return null;
