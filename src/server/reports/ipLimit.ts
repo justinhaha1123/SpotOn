@@ -18,6 +18,8 @@ export function firstForwardedAddress(header: string | string[] | undefined, soc
  * Same report rules as a device, keyed by a hash of the client address.
  * The raw address is not stored. This memory is per server process.
  */
+const IP_LIMIT_KEYS = 5000;
+
 export class IpReportLimiter {
   private history = new Map<string, IpLimitEntry[]>();
 
@@ -38,7 +40,13 @@ export class IpReportLimiter {
 
   private prune(ipHash: string, now: Date): IpLimitEntry[] {
     const list = (this.history.get(ipHash) ?? []).filter((entry) => reportAgeMinutes(entry.createdAt, now) <= 24 * 60);
-    this.history.set(ipHash, list);
+    if (list.length === 0) this.history.delete(ipHash);
+    else this.history.set(ipHash, list);
+    while (this.history.size > IP_LIMIT_KEYS) {
+      const oldest = this.history.keys().next().value;
+      if (oldest == null) break;
+      this.history.delete(oldest);
+    }
     return list;
   }
 }

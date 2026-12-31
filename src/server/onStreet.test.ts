@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { OnStreetBay } from "../types.ts";
 import {
+  baysFromOverpass,
   fetchOnStreetRestrictions,
+  ON_STREET_CACHE_LIMIT,
+  onStreetCacheSize,
   onStreetLocationKey,
   resetOnStreetCache,
   type OnStreetSourceResult,
@@ -90,4 +93,81 @@ test("a finished lookup is reused for the same rounded location", async () => {
   assert.equal(calls, 1);
   assert.equal(second.bays.length, first.bays.length);
   assert.equal(second.sources[0].status, "ok");
+});
+
+test("the same lookup in flight is shared instead of starting a second upstream call", async () => {
+  resetOnStreetCache();
+  let calls = 0;
+  const fetchers = {
+    camden: async () => {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      return ok("camden-open-data", [bay]);
+    },
+    osm: async () => ok("openstreetmap", []),
+  };
+  const [first, second] = await Promise.all([
+    fetchOnStreetRestrictions(51.5197, -0.137, 900, fetchers),
+    fetchOnStreetRestrictions(51.5197, -0.137, 900, fetchers),
+  ]);
+  assert.equal(calls, 1);
+  assert.equal(first.bays[0].id, second.bays[0].id);
+});
+
+test("lookups above the concurrency cap return immediately without calling upstream", async () => {
+  resetOnStreetCache();
+  let calls = 0;
+  const slow = {
+    concurrency: 1,
+    camden: async () => {
+      calls += 1;
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      return ok("camden-open-data", [bay]);
+    },
+    osm: async () => ok("openstreetmap", []),
+  };
+  const first = fetchOnStreetRestrictions(51.52, -0.13, 900, slow);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const started = Date.now();
+  const busy = await fetchOnStreetRestrictions(51.53, -0.12, 900, slow);
+  assert.ok(Date.now() - started < 50);
+  assert.match(busy.sources[0].detail, /busy/);
+  assert.equal(calls, 1);
+  await first;
+});
+
+test("the on-street cache drops the oldest entry once it is full", async () => {
+  resetOnStreetCache();
+  const fetchers = {
+    camden: async () => ok("camden-open-data", [bay]),
+    osm: async () => ok("openstreetmap", []),
+  };
+  for (let index = 0; index < ON_STREET_CACHE_LIMIT + 5; index += 1) {
+    const lat = 51.4 + index * 0.002;
+    await fetchOnStreetRestrictions(lat, -0.12, 900, fetchers);
+  }
+  assert.equal(onStreetCacheSize(), ON_STREET_CACHE_LIMIT);
+});
+
+test("Overpass parking tags become on-street bays without a full map download", () => {
+  const bays = baysFromOverpass(
+    [
+      {
+        type: "way",
+        id: 42,
+        center: { lat: 51.5074, lon: -0.1278 },
+        tags: { parking: "street_side", name: "Whitehall", capacity: "6" },
+        geometry: [
+          { lat: 51.5073, lon: -0.1278 },
+          { lat: 51.5075, lon: -0.1278 },
+        ],
+      },
+    ],
+    51.5074,
+    -0.1278
+  );
+  assert.equal(bays.length, 1);
+  assert.equal(bays[0].id, "osm-way-42");
+  assert.equal(bays[0].roadName, "Whitehall");
+  assert.equal(bays[0].capacity, 6);
 });

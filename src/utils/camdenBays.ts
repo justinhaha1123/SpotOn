@@ -122,25 +122,32 @@ export function mapCamdenSuspension(row: Record<string, unknown>): CamdenSuspens
   };
 }
 
+const LONDON_DATE = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/London",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 export function londonDateIso(now = new Date()): string {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/London",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(now);
+  const parts = LONDON_DATE.formatToParts(now);
   const read = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
   return `${read("year")}-${read("month")}-${read("day")}`;
 }
 
 /** Inclusive calendar-day overlap on the Europe/London date of `now`. */
-export function suspensionCoversDate(item: CamdenSuspension, now = new Date()): boolean {
-  const today = londonDateIso(now);
+export function suspensionCoversDate(item: CamdenSuspension, now = new Date(), today = londonDateIso(now)): boolean {
   const start = item.start ? londonDateIso(item.start) : null;
   const end = item.end ? londonDateIso(item.end) : null;
   if (start && start > today) return false;
   if (end && end < today) return false;
   return true;
+}
+
+/** Keep only suspensions that can affect a bay today. Call this once per lookup, not once per bay. */
+export function suspensionsActiveOn(suspensions: CamdenSuspension[], now = new Date()): CamdenSuspension[] {
+  const today = londonDateIso(now);
+  return suspensions.filter((item) => isActiveSuspensionStatus(item.status) && suspensionCoversDate(item, now, today));
 }
 
 export function isActiveSuspensionStatus(status: string): boolean {
@@ -166,8 +173,9 @@ export function findCamdenSuspension(
 ): CamdenSuspensionHit | null {
   const unique = String(bay.id || "").replace(/^camden-/, "");
   let hit: CamdenSuspension | null = null;
+  const today = londonDateIso(now);
   for (const item of suspensions) {
-    if (!isActiveSuspensionStatus(item.status) || !suspensionCoversDate(item, now)) continue;
+    if (!isActiveSuspensionStatus(item.status) || !suspensionCoversDate(item, now, today)) continue;
     const idMatch = unique && (item.bayIdentifier === unique || item.spaceIdentifier.startsWith(unique));
     const near =
       item.lat != null &&

@@ -3,6 +3,7 @@ import { applicationDefault, cert, getApps, initializeApp } from "firebase-admin
 import { FieldValue, getFirestore, type Firestore } from "firebase-admin/firestore";
 import { resolveFirestoreSettings } from "./reports/firestoreStore.js";
 import { publicStoreError } from "./reports/openStore.js";
+import { withTimeout } from "./outbound.js";
 
 /** Daily totals only. Field names are counts, never a person, place, or query. */
 export const ANALYTICS_FIELDS = {
@@ -109,13 +110,21 @@ function firestoreAnalytics(db: Firestore): AnalyticsSink {
   return {
     async increment(date, event) {
       const field = ANALYTICS_FIELDS[event];
-      await db.collection(ANALYTICS_COLLECTION).doc(date).set(
-        { [field]: FieldValue.increment(1) },
-        { merge: true }
+      await withTimeout(
+        db.collection(ANALYTICS_COLLECTION).doc(date).set(
+          { [field]: FieldValue.increment(1) },
+          { merge: true }
+        ),
+        4000,
+        "Analytics write timed out"
       );
     },
     async read(date) {
-      const snap = await db.collection(ANALYTICS_COLLECTION).doc(date).get();
+      const snap = await withTimeout(
+        db.collection(ANALYTICS_COLLECTION).doc(date).get(),
+        4000,
+        "Analytics read timed out"
+      );
       return totalsFromFields(date, snap.exists ? (snap.data() as Record<string, unknown>) : undefined);
     },
   };
