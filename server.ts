@@ -32,6 +32,7 @@ import { classifySecretCandidates, geminiKeyMessage, isUsableSecret, mapsKeyBann
 import { checkedOnLabel } from "./src/utils/catalogueNotes.js";
 import { factsFromBay, parkHereVerdict } from "./src/utils/parkHere.js";
 import { applyCarParkOccupancy, isOccupancyFresh, summarizeTflOccupancyBays } from "./src/server/occupancy.js";
+import { fetchBoundedJson, fetchBoundedText, withTimeout } from "./src/server/outbound.js";
 
 dotenv.config();
 
@@ -156,6 +157,9 @@ let occupancyDown = false;
 let lastCarParkFetch = 0;
 let lastJamCamFetch = 0;
 let lastOccupancyFetch = 0;
+let jamCamInflight: Promise<any[]> | null = null;
+let carParkInflight: Promise<any[]> | null = null;
+let occupancyInflight: Promise<any[]> | null = null;
 
 // Derive hasEvCharging: evChargingBays > 0 -> true; === 0 -> false; null/undefined -> null
 export function deriveHasEvCharging(bays: number | null | undefined): boolean | null {
@@ -282,18 +286,24 @@ export async function fetchTflJamCams() {
   if (cachedJamCams.length > 0 && now - lastJamCamFetch < 24 * 60 * 60 * 1000) {
     return cachedJamCams;
   }
+  if (jamCamInflight) return jamCamInflight;
+  jamCamInflight = loadTflJamCams().finally(() => {
+    jamCamInflight = null;
+  });
+  return jamCamInflight;
+}
+
+async function loadTflJamCams() {
+  const now = Date.now();
   try {
     const jamCamUrl = process.env.TFL_APP_KEY
       ? `https://api.tfl.gov.uk/Place/Type/JamCam?app_key=${encodeURIComponent(process.env.TFL_APP_KEY)}`
       : "https://api.tfl.gov.uk/Place/Type/JamCam";
-    const res = await fetch(jamCamUrl, {
+    const data = await fetchBoundedJson<unknown>(jamCamUrl, {
       headers: { "User-Agent": "LondonParkingApp/1.0" },
-      signal: AbortSignal.timeout(8000)
+      timeoutMs: 8000,
+      maxBytes: 4_000_000,
     });
-    if (!res.ok) {
-      return cachedJamCams;
-    }
-    const data = await res.json();
     const mapped = (Array.isArray(data) ? data : [])
       .map((item: any) => {
         const imageUrl = item.additionalProperties?.find((p: any) => p.key === "imageUrl")?.value || "";
@@ -325,16 +335,24 @@ export async function fetchTflCarParks() {
   if (cachedTflCarParks.length > 0 && now - lastCarParkFetch < 5 * 60 * 1000) {
     return cachedTflCarParks;
   }
+  if (carParkInflight) return carParkInflight;
+  carParkInflight = loadTflCarParks().finally(() => {
+    carParkInflight = null;
+  });
+  return carParkInflight;
+}
+
+async function loadTflCarParks() {
+  const now = Date.now();
   try {
     const carParkUrl = process.env.TFL_APP_KEY
       ? `https://api.tfl.gov.uk/Place/Type/CarPark?app_key=${encodeURIComponent(process.env.TFL_APP_KEY)}`
       : "https://api.tfl.gov.uk/Place/Type/CarPark";
-    const res = await fetch(carParkUrl, {
+    const data = await fetchBoundedJson<unknown>(carParkUrl, {
       headers: { "User-Agent": "LondonParkingApp/1.0" },
-      signal: AbortSignal.timeout(8000)
+      timeoutMs: 8000,
+      maxBytes: 4_000_000,
     });
-    if (!res.ok) throw new Error(`TfL CarPark HTTP ${res.status}`);
-    const data = await res.json();
     const mapped = (Array.isArray(data) ? data : []).map((item: any) => {
       const getProp = (k: string) => item.additionalProperties?.find((p: any) => p.key === k)?.value;
 
@@ -470,26 +488,36 @@ export async function fetchTflOccupancy() {
   if (now - lastOccupancyFetch < 60 * 1000) {
     return cachedTflOccupancy;
   }
+  if (occupancyInflight) return occupancyInflight;
+  occupancyInflight = loadTflOccupancy().finally(() => {
+    occupancyInflight = null;
+  });
+  return occupancyInflight;
+}
+
+async function loadTflOccupancy() {
+  const now = Date.now();
   lastOccupancyFetch = now;
   try {
     const occupancyUrl = process.env.TFL_APP_KEY
       ? `https://api.tfl.gov.uk/Occupancy/CarPark?app_key=${encodeURIComponent(process.env.TFL_APP_KEY)}`
       : "https://api.tfl.gov.uk/Occupancy/CarPark";
-    const res = await fetch(occupancyUrl, {
+    const occupancyResult = await fetchBoundedText(occupancyUrl, {
       headers: { "User-Agent": "LondonParkingApp/1.0" },
-      signal: AbortSignal.timeout(8000)
+      timeoutMs: 8000,
+      maxBytes: 4_000_000,
     });
-    if (!res.ok) {
-      lastOccupancyError = { status: res.status, at: new Date().toISOString() };
+    if (!occupancyResult.ok) {
+      lastOccupancyError = { status: occupancyResult.status, at: new Date().toISOString() };
       if (!occupancyDown) {
         occupancyDown = true;
-        console.warn(`TfL occupancy unavailable (${res.status}); serving static capacity`);
+        console.warn(`TfL occupancy unavailable (${occupancyResult.status}); serving static capacity`);
       }
       return cachedTflOccupancy;
     }
-    const data = await res.json();
+    const data = JSON.parse(occupancyResult.text);
     if (!Array.isArray(data)) {
-      lastOccupancyError = { status: res.status, at: new Date().toISOString() };
+      lastOccupancyError = { status: occupancyResult.status, at: new Date().toISOString() };
       if (!occupancyDown) {
         occupancyDown = true;
         console.warn("TfL occupancy unavailable (unexpected payload); serving static capacity");
@@ -561,6 +589,7 @@ export function nearestJamCam(lat: number, lng: number, cameras: any[] = cachedJ
 
 // Health check
 app.get("/api/health", (_req, res) => {
+  res.set("Cache-Control", "no-store");
   res.json({
     status: "ok",
     service: "London Parking & Navigation API",
@@ -858,12 +887,12 @@ app.post("/api/reports", async (req, res) => {
     deviceHash,
   };
   try {
-    const committed = await reports().commitReport(stored);
+    const committed = await withTimeout(reports().commitReport(stored), 4000, "Driver report write timed out");
     if (!committed.ok) {
       return res.status(429).json({ success: false, error: committed.error, message: committed.message });
     }
     if (ipHash) ipLimits.record(ipHash, parsed.facilityId);
-    const recent = await reports().listByFacility(parsed.facilityId, new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString());
+    const recent = await withTimeout(reports().listByFacility(parsed.facilityId, new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString()), 4000, "Driver report read timed out");
     const summary = aggregateFacilityReports(recent);
     void countAnalytics("report_submission");
     return res.json({ success: true, reportId: stored.id, summary, message: "Thanks, report added" });
@@ -877,7 +906,7 @@ app.delete("/api/reports/:id", async (req, res) => {
   const deviceId = req.body?.deviceId;
   if (typeof deviceId !== "string") return res.status(400).json({ success: false, error: "A device id is required." });
   try {
-    const removed = await reports().removeIfOwned(req.params.id, hashDeviceId(deviceId), Date.now(), REPORT_UNDO_MS);
+    const removed = await withTimeout(reports().removeIfOwned(req.params.id, hashDeviceId(deviceId), Date.now(), REPORT_UNDO_MS), 4000, "Driver report undo timed out");
     if (!removed) return res.status(400).json({ success: false, error: "That report can no longer be undone." });
     return res.json({ success: true });
   } catch (err) {
@@ -892,7 +921,7 @@ app.get("/api/reports", async (req, res) => {
   try {
     if (facilityId) {
       if (!isKnownFacility(facilityId)) return res.status(404).json({ success: false, error: "Unknown place" });
-      const forPlace = await reports().listByFacility(facilityId, since);
+      const forPlace = await withTimeout(reports().listByFacility(facilityId, since), 4000, "Driver report read timed out");
       return res.json({ success: true, summaries: aggregateByFacility(forPlace) });
     }
     const lat = parseFloat(String(req.query.lat ?? ""));
@@ -902,7 +931,7 @@ app.get("/api/reports", async (req, res) => {
     }
     const radiusM = Math.min(15000, Math.max(200, parseFloat(String(req.query.radiusM ?? "5000")) || 5000));
     const allowed = new Set(facilitiesNear(lat, lng, radiusM));
-    const listed = await reports().listSince(since);
+    const listed = await withTimeout(reports().listSince(since), 4000, "Driver report read timed out");
     return res.json({
       success: true,
       summaries: aggregateByFacility(listed.filter((report) => allowed.has(report.facilityId))),
@@ -937,14 +966,15 @@ app.post("/api/route", async (req, res) => {
     let osrmData: any;
     try {
       const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${oLng},${oLat};${dLng},${dLat}?overview=full&geometries=geojson&steps=true`;
-      const osrmRes = await fetch(osrmUrl, {
+      const osrmRes = await fetchBoundedText(osrmUrl, {
         headers: { "User-Agent": "LondonLiveParkingApp/1.0" },
-        signal: AbortSignal.timeout(4000)
+        timeoutMs: 4000,
+        maxBytes: 2_000_000,
       });
       if (!osrmRes.ok) {
         return sendUnavailable503();
       }
-      osrmData = await osrmRes.json();
+      osrmData = JSON.parse(osrmRes.text);
     } catch (_osrmErr) {
       return sendUnavailable503();
     }
@@ -1205,7 +1235,7 @@ app.post("/api/ai/assistant", async (req, res) => {
     const reportSince = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
     const contextIds = new Set<string>([...topRecords.map((row: { id: string }) => row.id), ...nearestOnStreet.map((bay) => bay.id)]);
     const driverReportLines = aggregateByFacility(
-      (await reports().listSince(reportSince)).filter((report) => contextIds.has(report.facilityId))
+      (await withTimeout(reports().listSince(reportSince), 4000, "Driver report read timed out")).filter((report) => contextIds.has(report.facilityId))
     ).map((summary) => `${summary.facilityId} | ${summary.text} | age ${assistantReportAge(summary)} | driver report, not a sensor count`);
     const contextBlock = [
       `London local time now: ${londonNow}`,
@@ -1339,6 +1369,10 @@ app.post("/api/ai/assistant", async (req, res) => {
 // Prevent unmatched /api/* routes from falling through to the SPA HTML fallback
 app.all("/api/*", (_req, res) => {
   res.status(404).json({ success: false, error: "API endpoint not found" });
+});
+
+process.on("unhandledRejection", (reason) => {
+  console.error("Unhandled promise rejection:", reason instanceof Error ? reason.message : "unknown");
 });
 
 async function start() {

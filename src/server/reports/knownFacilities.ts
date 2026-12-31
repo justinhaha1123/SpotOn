@@ -5,10 +5,12 @@ export interface KnownFacility {
 }
 
 const known = new Map<string, KnownFacility>();
+const KNOWN_FACILITY_LIMIT = 20000;
 
 export function registerFacilities(items: KnownFacility[]): void {
   for (const item of items) {
     if (!item?.id) continue;
+    if (!known.has(item.id) && known.size >= KNOWN_FACILITY_LIMIT) continue;
     const previous = known.get(item.id);
     known.set(item.id, {
       id: item.id,

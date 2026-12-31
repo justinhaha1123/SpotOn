@@ -131,4 +131,8 @@ That command writes `data/osm-car-parks.json`. When `FIREBASE_SERVICE_ACCOUNT_JS
 
 `GET /api/osm-car-parks?south=&west=&north=&east=` returns the pins in the current map view, or clusters when the view is crowded. The response `source` is `firestore`, `file`, or `seed`. Missing capacity, price and availability are `Unknown`, never zero. `access=private` and `access=customers` stay on the map with a Private or Customers only badge.
 
+`GET /api/health` is a cheap liveness check. It does not call TfL, OpenStreetMap, or Firestore.
+
+On-street lookups call Camden and OpenStreetMap with a timeout, a response-size cap, and a concurrency limit. A slow upstream returns a partial answer instead of holding the rest of the site. The lookup asks Overpass for parking features in the small map area. It does not download the full OpenStreetMap map extract, which is several megabytes in central London and can stall the server when several lookups overlap. Camden suspensions are filtered to today's active rows once per lookup, so matching them cannot block the rest of the site.
+
 The app shows [© OpenStreetMap contributors](https://www.openstreetmap.org/copyright). That credit is required by the Open Database Licence.

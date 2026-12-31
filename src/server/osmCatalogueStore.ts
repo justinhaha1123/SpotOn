@@ -12,6 +12,7 @@ import {
   type OsmParkingFeature,
   type OsmViewport,
 } from "./osmCatalogue.js";
+import { withTimeout } from "./outbound.js";
 
 export const OSM_CAR_PARKS_COLLECTION = "osmCarParks";
 export const OSM_CATALOGUE_FILE = path.join(process.cwd(), "data", "osm-car-parks.json");
@@ -83,7 +84,7 @@ export async function readOsmCatalogueFirestore(env: NodeJS.ProcessEnv = process
   try {
     const db = firestoreApp(env);
     if (!db) return null;
-    const snap = await db.collection(OSM_CAR_PARKS_COLLECTION).get();
+    const snap = await withTimeout(db.collection(OSM_CAR_PARKS_COLLECTION).get(), 4000, "OpenStreetMap catalogue Firestore read timed out");
     return snap.docs.map((doc) => doc.data()).filter(isFeature);
   } catch (err) {
     console.warn("OpenStreetMap catalogue was not read from Firestore:", publicStoreError(err));

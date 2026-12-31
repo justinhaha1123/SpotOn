@@ -4,6 +4,7 @@ import { westminsterZoneAt, classifyOsmKerbside, paidTariffSummary, WESTMINSTER_
 import {
   bayIdentifierFromSpace,
   findCamdenSuspension,
+  suspensionsActiveOn,
   formatCamdenZoneHours,
   matchCamdenZoneHours,
   parseLinePath,
@@ -178,4 +179,31 @@ test("formatCamdenZoneHours skips empty weekend columns", () => {
     formatCamdenZoneHours({ control_monday_to_friday: "08:30-18:30" }),
     "Mon-Fri 08:30-18:30"
   );
+});
+
+test("matching hundreds of bays against a full suspension feed stays cheap", () => {
+  const now = new Date("2026-12-31T12:00:00Z");
+  const suspensions: CamdenSuspension[] = Array.from({ length: 2000 }, (_, index) => ({
+    spaceIdentifier: `4603${String(index).padStart(4, "0")}`,
+    bayIdentifier: `4603${String(index).padStart(4, "0")}`.slice(0, 8),
+    status: "Suspended",
+    start: new Date("2026-12-01T00:00:00.000Z"),
+    end: new Date("2026-12-31T23:59:00.000Z"),
+    reason: "Works",
+    type: "Paid-For",
+    roadName: "Test Street",
+    lat: 51.52,
+    lng: -0.13,
+  }));
+  const started = Date.now();
+  const active = suspensionsActiveOn(suspensions, now);
+  let hits = 0;
+  for (let index = 0; index < 400; index += 1) {
+    if (findCamdenSuspension({ id: `camden-${active[index % active.length].bayIdentifier}`, lat: 51.52, lng: -0.13 }, active, now)) {
+      hits += 1;
+    }
+  }
+  assert.equal(active.length, 2000);
+  assert.equal(hits, 400);
+  assert.ok(Date.now() - started < 500, `suspension matching took ${Date.now() - started} ms`);
 });
